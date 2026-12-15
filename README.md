@@ -30,13 +30,19 @@ Fast, 100% client-side browser utilities built with React, TypeScript, Vite, and
 - Node count, max depth, top-level type, and input/output byte size stats
 - File upload / drag-and-drop for `.json` and `.geojson`, copy output, and `.json` download
 
+### Diff Viewer
+- **Split** (side-by-side) and **Unified** diff views with inline word-level change highlights
+- Collapsible input editors with per-side file upload, drag-and-drop, and one-click swap
+- **Only changes** context collapsing, **Ignore whitespace**, and **Ignore case** toggles
+- Added, removed, unchanged, and similarity percentage stats, plus `.patch` copy/download
+
 ---
 
 ## Shell & UX Features
 
 - **Global Drag & Drop:** Drop `.csv`, `.tsv`, `.md`, `.markdown`, `.mdx`, `.json`, or `.geojson` anywhere in the app to route directly to the matching tool.
 - **Quick Switcher:** Press `⌘K` (macOS) or `Ctrl+K` (Windows/Linux) to jump between tools.
-- **Hash Routing:** Direct deep links via `#/tools/csv-reader`, `#/tools/markdown-viewer`, and `#/tools/json-formatter`.
+- **Hash Routing:** Direct deep links via `#/tools/csv-reader`, `#/tools/markdown-viewer`, `#/tools/json-formatter`, and `#/tools/diff-viewer`.
 - **Light & Dark Theme:** Toggleable theme persisted in `localStorage`.
 
 ---
@@ -83,6 +89,7 @@ src/
 │   ├── csv-reader/      # CSV Reader tool & utilities
 │   ├── markdown-viewer/ # Markdown Viewer tool & utilities
 │   ├── json-formatter/  # JSON Formatter tool & utilities
+│   ├── diff-viewer/     # Diff Viewer tool & utilities
 │   └── __tests__/       # Vitest unit tests
 └── utils/               # Shared formatting, download & clipboard helpers
 ```

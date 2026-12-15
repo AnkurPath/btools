@@ -7,6 +7,13 @@ import {
 } from '../csv-reader/csvUtils';
 import { computeMarkdownStats, extractHeadings } from '../markdown-viewer/markdownUtils';
 import { computeJsonStats, formatJsonValue, sortJsonKeys, validateJson } from '../json-formatter/jsonUtils';
+import {
+  buildSplitRows,
+  computeDiffStats,
+  computeInlineDiff,
+  computeLineDiff,
+  formatUnifiedPatch,
+} from '../diff-viewer/diffUtils';
 import { filterTools, findToolForFile } from '../registry';
 
 describe('tool registry', () => {
@@ -119,5 +126,46 @@ describe('jsonUtils', () => {
     const stats = computeJsonStats(input, minified);
     expect(stats.topLevelType).toBe('object (2 keys)');
     expect(stats.maxDepth).toBe(3);
+  });
+});
+
+describe('diffUtils', () => {
+  it('computes line diffs, inline word diffs, stats, and unified patches', () => {
+    const lines = computeLineDiff('alpha\nbeta value\ngamma', 'alpha\nbeta updated\ngamma\ndelta');
+    const stats = computeDiffStats(lines);
+
+    expect(stats.unchanged).toBe(2);
+    expect(stats.removed).toBe(1);
+    expect(stats.added).toBe(2);
+
+    const inline = computeInlineDiff('beta value', 'beta updated');
+    expect(inline.leftTokens).toEqual([
+      { type: 'equal', text: 'beta ' },
+      { type: 'remove', text: 'value' },
+    ]);
+    expect(inline.rightTokens).toEqual([
+      { type: 'equal', text: 'beta ' },
+      { type: 'add', text: 'updated' },
+    ]);
+
+    const patch = formatUnifiedPatch(lines, 'a.txt', 'b.txt');
+    expect(patch).toContain('--- a.txt');
+    expect(patch).toContain('+++ b.txt');
+    expect(patch).toContain('-beta value');
+    expect(patch).toContain('+beta updated');
+    expect(patch).toContain('+delta');
+  });
+
+  it('supports ignoreWhitespace and collapsing unchanged lines in split rows', () => {
+    const lines = computeLineDiff('  hello   world  ', 'hello world', {
+      ignoreWhitespace: true,
+    });
+    expect(lines.every((l) => l.type === 'equal')).toBe(true);
+
+    const many = Array.from({ length: 12 }, (_, i) => `line ${i}`).join('\n');
+    const changed = many.replace('line 11', 'line 11 edited');
+    const split = buildSplitRows(computeLineDiff(many, changed), true, 2);
+    expect(split[0].kind).toBe('separator');
+    expect(split[0].hiddenCount).toBe(9);
   });
 });

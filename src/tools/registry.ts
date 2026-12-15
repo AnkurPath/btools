@@ -1,5 +1,5 @@
 import { lazy } from 'react';
-import { Braces, FileText, Table } from 'lucide-react';
+import { Braces, FileDiff, FileText, Table } from 'lucide-react';
 import type { ToolCategory, ToolDefinition } from './types';
 
 export const TOOLS: ToolDefinition[] = [
@@ -35,6 +35,17 @@ export const TOOLS: ToolDefinition[] = [
     keywords: ['json', 'format', 'beautify', 'minify', 'tree', 'validate', 'pretty', 'geojson'],
     acceptedFileExtensions: ['.json', '.geojson'],
     component: lazy(() => import('./json-formatter/JsonFormatterTool')),
+  },
+  {
+    id: 'diff-viewer',
+    name: 'Diff Viewer',
+    shortDescription:
+      'Compare two texts or files side-by-side or unified with inline word diffs, whitespace toggles, and patch export.',
+    category: 'text',
+    icon: FileDiff,
+    keywords: ['diff', 'compare', 'patch', 'merge', 'changes', 'text', 'code'],
+    acceptedFileExtensions: ['.diff', '.patch'],
+    component: lazy(() => import('./diff-viewer/DiffViewerTool')),
   },
 ];
 
