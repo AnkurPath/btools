@@ -6,16 +6,19 @@ import {
   sortRowIndices,
 } from '../csv-reader/csvUtils';
 import { computeMarkdownStats, extractHeadings } from '../markdown-viewer/markdownUtils';
+import { computeJsonStats, formatJsonValue, sortJsonKeys, validateJson } from '../json-formatter/jsonUtils';
 import { filterTools, findToolForFile } from '../registry';
 
 describe('tool registry', () => {
   it('matches files to tools by extension', () => {
     const csvTool = findToolForFile({ name: 'report.CSV' } as File);
     const mdTool = findToolForFile({ name: 'README.markdown' } as File);
+    const jsonTool = findToolForFile({ name: 'package.json' } as File);
     const unknownTool = findToolForFile({ name: 'photo.png' } as File);
 
     expect(csvTool?.id).toBe('csv-reader');
     expect(mdTool?.id).toBe('markdown-viewer');
+    expect(jsonTool?.id).toBe('json-formatter');
     expect(unknownTool).toBeUndefined();
   });
 
@@ -89,5 +92,32 @@ describe('markdownUtils', () => {
     expect(stats.words).toBe(4);
     expect(stats.lines).toBe(2);
     expect(stats.readingMinutes).toBe(1);
+  });
+});
+
+describe('jsonUtils', () => {
+  it('validates valid and invalid JSON with line/column info', () => {
+    const ok = validateJson('{"a": 1}');
+    expect(ok.valid).toBe(true);
+    expect(ok.value).toEqual({ a: 1 });
+
+    const bad = validateJson('{\n  "a": \n}');
+    expect(bad.valid).toBe(false);
+    expect(bad.errorMessage).toBeTruthy();
+  });
+
+  it('sorts object keys recursively, formats, minifies, and computes stats', () => {
+    const input = { b: 1, a: { d: 2, c: 3 } };
+    expect(Object.keys(sortJsonKeys(input) as Record<string, unknown>)).toEqual(['a', 'b']);
+
+    const pretty = formatJsonValue(input, { indent: '2', sortKeys: true });
+    expect(pretty).toBe('{\n  "a": {\n    "c": 3,\n    "d": 2\n  },\n  "b": 1\n}');
+
+    const minified = formatJsonValue(input, { indent: '2', minify: true, sortKeys: true });
+    expect(minified).toBe('{"a":{"c":3,"d":2},"b":1}');
+
+    const stats = computeJsonStats(input, minified);
+    expect(stats.topLevelType).toBe('object (2 keys)');
+    expect(stats.maxDepth).toBe(3);
   });
 });

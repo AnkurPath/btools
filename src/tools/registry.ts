@@ -1,5 +1,5 @@
 import { lazy } from 'react';
-import { FileText, Table } from 'lucide-react';
+import { Braces, FileText, Table } from 'lucide-react';
 import type { ToolCategory, ToolDefinition } from './types';
 
 export const TOOLS: ToolDefinition[] = [
@@ -24,6 +24,17 @@ export const TOOLS: ToolDefinition[] = [
     keywords: ['markdown', 'md', 'readme', 'gfm', 'preview', 'editor', 'docs', 'html'],
     acceptedFileExtensions: ['.md', '.markdown', '.mdx'],
     component: lazy(() => import('./markdown-viewer/MarkdownViewerTool')),
+  },
+  {
+    id: 'json-formatter',
+    name: 'JSON Formatter',
+    shortDescription:
+      'Validate, beautify, minify, sort keys, and explore nested JSON with an interactive tree & JSONPath viewer.',
+    category: 'developer',
+    icon: Braces,
+    keywords: ['json', 'format', 'beautify', 'minify', 'tree', 'validate', 'pretty', 'geojson'],
+    acceptedFileExtensions: ['.json', '.geojson'],
+    component: lazy(() => import('./json-formatter/JsonFormatterTool')),
   },
 ];
 

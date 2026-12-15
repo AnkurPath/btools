@@ -329,7 +329,7 @@ export function AppShell({
             </div>
             <div className="text-xs text-slate-500 dark:text-slate-400">
               Supports <code className="font-mono">.csv</code>, <code className="font-mono">.tsv</code>,{' '}
-              <code className="font-mono">.md</code>, <code className="font-mono">.markdown</code>
+              <code className="font-mono">.md</code>, <code className="font-mono">.json</code>
             </div>
           </div>
         </div>
