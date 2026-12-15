@@ -9,14 +9,18 @@ import {
   ChevronLeft,
   ChevronRight,
   ClipboardPaste,
+  CloudUpload,
   Columns3,
   Copy,
   Download,
   FileSpreadsheet,
+  Pin,
+  Play,
   Search,
-  Sparkles,
+  ShieldCheck,
   Upload,
   X,
+  Zap,
 } from 'lucide-react';
 import type { ToolProps } from '../types';
 import { copyToClipboard, downloadTextFile, formatBytes } from '../../utils/format';
@@ -31,6 +35,38 @@ import {
   type DelimiterOption,
 } from './csvUtils';
 
+function HighlightedCell({ text, query }: { text: string; query: string }) {
+  const trimmed = query.trim();
+  if (!trimmed) return <>{text}</>;
+
+  const lowerText = text.toLowerCase();
+  const lowerQuery = trimmed.toLowerCase();
+  const matchIdx = lowerText.indexOf(lowerQuery);
+  if (matchIdx === -1) return <>{text}</>;
+
+  const before = text.slice(0, matchIdx);
+  const match = text.slice(matchIdx, matchIdx + trimmed.length);
+  const after = text.slice(matchIdx + trimmed.length);
+
+  return (
+    <>
+      {before}
+      <mark className="rounded bg-blue-100 px-0.5 font-medium text-blue-900 dark:bg-blue-900/70 dark:text-blue-100">
+        {match}
+      </mark>
+      {after}
+    </>
+  );
+}
+
+const PREVIEW_ROWS = [
+  { id: '#101', name: 'Hosting Enterprise', category: 'Cloud', price: '$299.00', highlight: 'Host' },
+  { id: '#102', name: 'Dedicated VPS Server', category: 'Infrastructure', price: '$149.00' },
+  { id: '#103', name: 'Domain Registration', category: 'Services', price: '$12.99', activeRow: true },
+  { id: '#104', name: 'SSL Wildcard Cert', category: 'Security', price: 'Free' },
+  { id: '#105', name: 'DNS Management', category: 'Services', price: 'Free' },
+];
+
 export default function CsvReaderTool({ initialFile, onConsumeInitialFile }: ToolProps) {
   const [rawText, setRawText] = useState<string>('');
   const [fileName, setFileName] = useState<string>('');
@@ -43,6 +79,7 @@ export default function CsvReaderTool({ initialFile, onConsumeInitialFile }: Too
   const [sortDir, setSortDir] = useState<'asc' | 'desc'>('asc');
 
   const [hiddenCols, setHiddenCols] = useState<Set<number>>(new Set());
+  const [pinnedCols, setPinnedCols] = useState<Set<number>>(new Set());
   const [showColumnMenu, setShowColumnMenu] = useState(false);
   const [showStatsPanel, setShowStatsPanel] = useState(false);
   const [showPasteModal, setShowPasteModal] = useState(false);
@@ -67,6 +104,7 @@ export default function CsvReaderTool({ initialFile, onConsumeInitialFile }: Too
       setSearchQuery('');
       setSortCol(null);
       setHiddenCols(new Set());
+      setPinnedCols(new Set());
       setPage(1);
       setSelectedRowIndex(null);
     };
@@ -91,8 +129,11 @@ export default function CsvReaderTool({ initialFile, onConsumeInitialFile }: Too
   );
 
   const visibleColIndices = useMemo(() => {
-    return parsed.headers.map((_, idx) => idx).filter((idx) => !hiddenCols.has(idx));
-  }, [parsed.headers, hiddenCols]);
+    const allVisible = parsed.headers.map((_, idx) => idx).filter((idx) => !hiddenCols.has(idx));
+    const pinned = allVisible.filter((idx) => pinnedCols.has(idx));
+    const unpinned = allVisible.filter((idx) => !pinnedCols.has(idx));
+    return [...pinned, ...unpinned];
+  }, [parsed.headers, hiddenCols, pinnedCols]);
 
   const filteredIndices = useMemo(() => {
     const q = searchQuery.trim().toLowerCase();
@@ -137,6 +178,18 @@ export default function CsvReaderTool({ initialFile, onConsumeInitialFile }: Too
     }
   };
 
+  const togglePinColumn = (colIdx: number) => {
+    setPinnedCols((prev) => {
+      const next = new Set(prev);
+      if (next.has(colIdx)) {
+        next.delete(colIdx);
+      } else {
+        next.add(colIdx);
+      }
+      return next;
+    });
+  };
+
   const toggleColumnVisibility = (colIdx: number) => {
     setHiddenCols((prev) => {
       const next = new Set(prev);
@@ -168,7 +221,11 @@ export default function CsvReaderTool({ initialFile, onConsumeInitialFile }: Too
   const handleDownloadCsv = () => {
     const { exportHeaders, exportRows } = getExportData();
     const baseName = fileName ? fileName.replace(/\.[^.]+$/, '') : 'export';
-    downloadTextFile(`${baseName}_filtered.csv`, serializeToCsv(exportHeaders, exportRows), 'text/csv;charset=utf-8');
+    downloadTextFile(
+      `${baseName}_filtered.csv`,
+      serializeToCsv(exportHeaders, exportRows),
+      'text/csv;charset=utf-8'
+    );
   };
 
   const handleDownloadJson = () => {
@@ -195,6 +252,7 @@ export default function CsvReaderTool({ initialFile, onConsumeInitialFile }: Too
     setSearchQuery('');
     setSortCol(null);
     setHiddenCols(new Set());
+    setPinnedCols(new Set([0]));
     setPage(1);
     setSelectedRowIndex(null);
   };
@@ -207,6 +265,7 @@ export default function CsvReaderTool({ initialFile, onConsumeInitialFile }: Too
     setSearchQuery('');
     setSortCol(null);
     setHiddenCols(new Set());
+    setPinnedCols(new Set());
     setPage(1);
     setSelectedRowIndex(null);
     setShowPasteModal(false);
@@ -230,74 +289,201 @@ export default function CsvReaderTool({ initialFile, onConsumeInitialFile }: Too
       />
 
       {!hasData ? (
-        <div className="mx-auto flex w-full max-w-3xl flex-1 flex-col justify-center px-6 py-10">
-          <div
-            onDragOver={(e) => {
-              e.preventDefault();
-              setLocalDragActive(true);
-            }}
-            onDragLeave={() => setLocalDragActive(false)}
-            onDrop={(e) => {
-              e.preventDefault();
-              setLocalDragActive(false);
-              const f = e.dataTransfer.files?.[0];
-              if (f) loadFile(f);
-            }}
-            className={`flex flex-col items-center rounded-2xl border-2 border-dashed p-10 text-center transition-colors ${
-              localDragActive
-                ? 'border-blue-500 bg-blue-50/70 dark:bg-blue-950/30'
-                : 'border-slate-300 bg-white dark:border-slate-700 dark:bg-slate-900'
-            }`}
-          >
-            <div className="flex h-14 w-14 items-center justify-center rounded-2xl bg-blue-50 text-blue-600 dark:bg-blue-950/70 dark:text-blue-400">
-              <FileSpreadsheet className="h-7 w-7" />
-            </div>
+        <div className="mx-auto flex w-full max-w-6xl flex-1 items-center px-5 py-8 sm:px-8">
+          <div className="w-full rounded-3xl border border-slate-200/90 bg-white p-6 shadow-sm dark:border-slate-800 dark:bg-slate-900 sm:p-10">
+            <div className="grid items-center gap-10 lg:grid-cols-12">
+              {/* Left Column: Title + Dropzone + Privacy Footer */}
+              <div className="lg:col-span-6">
+                <h1 className="text-2xl leading-tight font-bold tracking-tight text-slate-900 dark:text-white sm:text-3xl">
+                  Lightning Fast
+                  <br />
+                  Spreadsheet Workspace
+                </h1>
+                <p className="mt-3 max-w-lg text-sm leading-relaxed text-slate-500 dark:text-slate-400">
+                  View, filter, lock columns, inspect stats, and convert CSV files instantly.
+                  Engineered for privacy with{' '}
+                  <strong className="font-semibold text-slate-700 dark:text-slate-200">
+                    zero server uploads
+                  </strong>
+                  .
+                </p>
 
-            <h1 className="mt-5 text-xl font-bold text-slate-900 dark:text-white">
-              CSV &amp; TSV Reader
-            </h1>
-            <p className="mt-2 max-w-md text-sm text-slate-500 dark:text-slate-400">
-              Drop a <code className="font-mono">.csv</code> or{' '}
-              <code className="font-mono">.tsv</code> file here to search, sort, inspect column
-              statistics, and export filtered views — all locally in your browser.
-            </p>
+                <div
+                  onDragOver={(e) => {
+                    e.preventDefault();
+                    setLocalDragActive(true);
+                  }}
+                  onDragLeave={() => setLocalDragActive(false)}
+                  onDrop={(e) => {
+                    e.preventDefault();
+                    setLocalDragActive(false);
+                    const f = e.dataTransfer.files?.[0];
+                    if (f) loadFile(f);
+                  }}
+                  className={`mt-6 flex flex-col items-center rounded-2xl border-2 border-dashed px-6 py-8 text-center transition-colors ${
+                    localDragActive
+                      ? 'border-blue-500 bg-blue-50/70 dark:bg-blue-950/30'
+                      : 'border-slate-200 bg-slate-50/40 dark:border-slate-700 dark:bg-slate-950/40'
+                  }`}
+                >
+                  <div className="flex h-12 w-12 items-center justify-center rounded-full bg-blue-50 text-blue-600 dark:bg-blue-950/70 dark:text-blue-400">
+                    <CloudUpload className="h-6 w-6" />
+                  </div>
 
-            <div className="mt-6 flex flex-wrap items-center justify-center gap-3">
-              <button
-                type="button"
-                onClick={() => fileInputRef.current?.click()}
-                className="inline-flex items-center gap-2 rounded-xl bg-blue-600 px-4 py-2.5 text-sm font-medium text-white shadow-xs transition-colors hover:bg-blue-700"
-              >
-                <Upload className="h-4 w-4" />
-                Choose CSV File
-              </button>
+                  <p className="mt-4 text-sm font-semibold text-slate-900 dark:text-white">
+                    Drag &amp; drop your CSV file anywhere
+                  </p>
+                  <p className="mt-1.5 text-xs text-slate-500 dark:text-slate-400">
+                    Supports{' '}
+                    <code className="rounded bg-slate-100 px-1.5 py-0.5 font-mono text-[11px] text-slate-700 dark:bg-slate-800 dark:text-slate-300">
+                      .csv
+                    </code>{' '}
+                    <code className="rounded bg-slate-100 px-1.5 py-0.5 font-mono text-[11px] text-slate-700 dark:bg-slate-800 dark:text-slate-300">
+                      .tsv
+                    </code>{' '}
+                    and{' '}
+                    <code className="rounded bg-slate-100 px-1.5 py-0.5 font-mono text-[11px] text-slate-700 dark:bg-slate-800 dark:text-slate-300">
+                      .txt
+                    </code>{' '}
+                    files locally
+                  </p>
 
-              <button
-                type="button"
-                onClick={() => setShowPasteModal(true)}
-                className="inline-flex items-center gap-2 rounded-xl border border-slate-200 bg-white px-4 py-2.5 text-sm font-medium text-slate-700 transition-colors hover:bg-slate-50 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200 dark:hover:bg-slate-700"
-              >
-                <ClipboardPaste className="h-4 w-4" />
-                Paste Raw CSV
-              </button>
-            </div>
+                  <div className="mt-5 flex flex-wrap items-center justify-center gap-2.5">
+                    <button
+                      type="button"
+                      onClick={() => fileInputRef.current?.click()}
+                      className="inline-flex items-center gap-2 rounded-xl bg-blue-600 px-4 py-2.5 text-xs font-semibold text-white shadow-xs transition-colors hover:bg-blue-700"
+                    >
+                      <Upload className="h-3.5 w-3.5" />
+                      Browse CSV File
+                    </button>
 
-            <div className="mt-8 w-full border-t border-slate-100 pt-6 dark:border-slate-800">
-              <div className="mb-3 flex items-center justify-center gap-1.5 text-xs font-medium text-slate-400 uppercase">
-                <Sparkles className="h-3.5 w-3.5" />
-                Try a sample dataset
+                    <button
+                      type="button"
+                      onClick={() => handleLoadSample(SAMPLE_CSV_DATASETS[0])}
+                      className="inline-flex items-center gap-1.5 rounded-xl border border-slate-200 bg-white px-4 py-2.5 text-xs font-semibold text-slate-700 shadow-2xs transition-colors hover:bg-slate-50 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200 dark:hover:bg-slate-700"
+                    >
+                      <Play className="h-3 w-3 fill-current" />
+                      Try Sample Data
+                    </button>
+                  </div>
+
+                  <div className="mt-4 flex flex-wrap items-center justify-center gap-3 text-xs text-slate-500 dark:text-slate-400">
+                    <button
+                      type="button"
+                      onClick={() => setShowPasteModal(true)}
+                      className="inline-flex items-center gap-1 font-medium text-blue-600 hover:underline dark:text-blue-400"
+                    >
+                      <ClipboardPaste className="h-3.5 w-3.5" />
+                      Paste raw CSV/TSV
+                    </button>
+                    <span>•</span>
+                    <button
+                      type="button"
+                      onClick={() => handleLoadSample(SAMPLE_CSV_DATASETS[1])}
+                      className="hover:text-slate-700 hover:underline dark:hover:text-slate-200"
+                    >
+                      Load TSV Benchmark Sample
+                    </button>
+                  </div>
+                </div>
+
+                <div className="mt-5 flex flex-wrap items-center gap-6 text-xs text-slate-500 dark:text-slate-400">
+                  <span className="inline-flex items-center gap-1.5">
+                    <ShieldCheck className="h-3.5 w-3.5 text-slate-400" />
+                    <strong className="font-semibold text-slate-700 dark:text-slate-200">
+                      100% Private
+                    </strong>{' '}
+                    Client-Side
+                  </span>
+                  <span className="inline-flex items-center gap-1.5">
+                    <Zap className="h-3.5 w-3.5 text-slate-400" />
+                    <strong className="font-semibold text-slate-700 dark:text-slate-200">0ms</strong>{' '}
+                    Server Latency
+                  </span>
+                </div>
               </div>
-              <div className="flex flex-wrap justify-center gap-2">
-                {SAMPLE_CSV_DATASETS.map((sample) => (
-                  <button
-                    key={sample.id}
-                    type="button"
-                    onClick={() => handleLoadSample(sample)}
-                    className="rounded-xl border border-slate-200 bg-slate-50 px-3 py-1.5 text-xs font-medium text-slate-700 transition-colors hover:border-blue-400 hover:bg-blue-50 hover:text-blue-700 dark:border-slate-700 dark:bg-slate-800/70 dark:text-slate-300 dark:hover:border-blue-500 dark:hover:bg-blue-950/40"
-                  >
-                    {sample.label}
-                  </button>
-                ))}
+
+              {/* Right Column: Live Window Preview Card */}
+              <div className="lg:col-span-6">
+                <div className="overflow-hidden rounded-2xl border border-slate-200/90 bg-white shadow-xl shadow-slate-200/60 dark:border-slate-800 dark:bg-slate-950 dark:shadow-none">
+                  {/* Window Titlebar */}
+                  <div className="flex items-center justify-between border-b border-slate-100 bg-slate-50/70 px-4 py-3 dark:border-slate-800 dark:bg-slate-900/70">
+                    <div className="flex items-center gap-1.5">
+                      <span className="h-2.5 w-2.5 rounded-full bg-slate-300 dark:bg-slate-700" />
+                      <span className="h-2.5 w-2.5 rounded-full bg-slate-300 dark:bg-slate-700" />
+                      <span className="h-2.5 w-2.5 rounded-full bg-blue-600" />
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => handleLoadSample(SAMPLE_CSV_DATASETS[0])}
+                      className="inline-flex items-center gap-1.5 rounded-lg bg-blue-600 px-3 py-1.5 text-xs font-semibold text-white shadow-2xs transition-colors hover:bg-blue-700"
+                    >
+                      <Play className="h-3 w-3 fill-current" />
+                      Try Sample
+                    </button>
+                  </div>
+
+                  {/* Mini Search & Column Count Bar */}
+                  <div className="flex items-center justify-between gap-3 border-b border-slate-100 px-4 py-2.5 dark:border-slate-800">
+                    <div className="inline-flex items-center gap-2 rounded-lg border border-slate-200 bg-slate-50/80 px-2.5 py-1 text-xs text-slate-500 dark:border-slate-800 dark:bg-slate-900 dark:text-slate-400">
+                      <Search className="h-3 w-3" />
+                      <span>Search &quot;Host&quot;...</span>
+                    </div>
+                    <div className="inline-flex items-center gap-1.5 rounded-lg border border-slate-200 px-2.5 py-1 text-[11px] font-medium text-slate-600 dark:border-slate-800 dark:text-slate-300">
+                      <Columns3 className="h-3 w-3 text-slate-400" />
+                      4 cols
+                    </div>
+                  </div>
+
+                  {/* Preview Table */}
+                  <div className="overflow-x-auto">
+                    <table className="w-full text-left text-xs">
+                      <thead className="bg-slate-50/80 text-[10px] font-semibold tracking-wider text-slate-500 uppercase dark:bg-slate-900/70 dark:text-slate-400">
+                        <tr className="border-b border-slate-100 dark:border-slate-800">
+                          <th className="px-4 py-2.5 text-blue-600 dark:text-blue-400">
+                            <span className="inline-flex items-center gap-1">
+                              <Pin className="h-3 w-3" />
+                              ID
+                            </span>
+                          </th>
+                          <th className="px-4 py-2.5">PRODUCT NAME</th>
+                          <th className="px-4 py-2.5">CATEGORY</th>
+                          <th className="px-4 py-2.5 text-right">PRICE</th>
+                        </tr>
+                      </thead>
+                      <tbody className="divide-y divide-slate-100 dark:divide-slate-800/70">
+                        {PREVIEW_ROWS.map((row) => (
+                          <tr
+                            key={row.id}
+                            className="transition-colors hover:bg-slate-50/80 dark:hover:bg-slate-900/40"
+                          >
+                            <td className="px-4 py-2.5 font-mono text-xs font-medium text-blue-600 dark:text-blue-400">
+                              {row.id}
+                            </td>
+                            <td className="px-4 py-2.5 text-slate-800 dark:text-slate-200">
+                              {row.highlight ? (
+                                <HighlightedCell text={row.name} query={row.highlight} />
+                              ) : row.activeRow ? (
+                                <span className="font-medium text-blue-600 dark:text-blue-400">
+                                  {row.name}
+                                </span>
+                              ) : (
+                                row.name
+                              )}
+                            </td>
+                            <td className="px-4 py-2.5 text-slate-500 dark:text-slate-400">
+                              {row.category}
+                            </td>
+                            <td className="px-4 py-2.5 text-right font-mono text-slate-700 tabular-nums dark:text-slate-300">
+                              {row.price}
+                            </td>
+                          </tr>
+                        ))}
+                      </tbody>
+                    </table>
+                  </div>
+                </div>
               </div>
             </div>
           </div>
@@ -369,7 +555,7 @@ export default function CsvReaderTool({ initialFile, onConsumeInitialFile }: Too
                   className="inline-flex items-center gap-1.5 rounded-xl border border-slate-200 bg-white px-2.5 py-1.5 text-xs font-medium text-slate-700 hover:bg-slate-50 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200 dark:hover:bg-slate-700"
                 >
                   <Columns3 className="h-3.5 w-3.5" />
-                  Columns ({visibleColIndices.length}/{parsed.headers.length})
+                  {visibleColIndices.length} cols
                 </button>
                 {showColumnMenu && (
                   <div className="absolute right-0 z-30 mt-1.5 w-60 rounded-xl border border-slate-200 bg-white p-2 shadow-xl dark:border-slate-700 dark:bg-slate-900">
@@ -439,7 +625,7 @@ export default function CsvReaderTool({ initialFile, onConsumeInitialFile }: Too
               <button
                 type="button"
                 onClick={() => fileInputRef.current?.click()}
-                className="inline-flex items-center gap-1.5 rounded-xl bg-blue-600 px-3 py-1.5 text-xs font-medium text-white hover:bg-blue-700"
+                className="inline-flex items-center gap-1.5 rounded-xl bg-blue-600 px-3 py-1.5 text-xs font-semibold text-white hover:bg-blue-700"
               >
                 <Upload className="h-3.5 w-3.5" />
                 Open File
@@ -457,8 +643,8 @@ export default function CsvReaderTool({ initialFile, onConsumeInitialFile }: Too
           </div>
 
           {/* Search & Parse Errors Bar */}
-          <div className="flex flex-wrap items-center justify-between gap-3 border-b border-slate-200 bg-slate-50/80 px-4 py-2.5 dark:border-slate-800 dark:bg-slate-950/60">
-            <div className="relative min-w-[240px] flex-1 max-w-md">
+          <div className="flex flex-wrap items-center justify-between gap-3 border-b border-slate-200 bg-slate-50/90 px-4 py-2.5 dark:border-slate-800 dark:bg-slate-950/60">
+            <div className="relative min-w-[240px] max-w-md flex-1">
               <Search className="pointer-events-none absolute top-1/2 left-3 h-3.5 w-3.5 -translate-y-1/2 text-slate-400" />
               <input
                 type="text"
@@ -490,8 +676,11 @@ export default function CsvReaderTool({ initialFile, onConsumeInitialFile }: Too
               )}
 
               <span className="tabular-nums">
-                Showing <strong className="text-slate-800 dark:text-slate-200">{sortedIndices.length.toLocaleString()}</strong> of{' '}
-                {parsed.rows.length.toLocaleString()} rows
+                Showing{' '}
+                <strong className="text-slate-800 dark:text-slate-200">
+                  {sortedIndices.length.toLocaleString()}
+                </strong>{' '}
+                of {parsed.rows.length.toLocaleString()} rows
               </span>
 
               {sortCol !== null && (
@@ -516,7 +705,7 @@ export default function CsvReaderTool({ initialFile, onConsumeInitialFile }: Too
                   return (
                     <div
                       key={`${s.name}-${idx}`}
-                      className="min-w-[200px] shrink-0 rounded-xl border border-slate-200 bg-white p-3 text-xs dark:border-slate-800 dark:bg-slate-900"
+                      className="min-w-[200px] shrink-0 rounded-xl border border-slate-200 bg-white p-3 text-xs shadow-2xs dark:border-slate-800 dark:bg-slate-900"
                     >
                       <div className="flex items-center justify-between gap-2">
                         <span className="truncate font-semibold text-slate-900 dark:text-white">
@@ -555,7 +744,7 @@ export default function CsvReaderTool({ initialFile, onConsumeInitialFile }: Too
           {/* Data Grid */}
           <div className="min-h-0 flex-1 overflow-auto bg-white dark:bg-slate-950">
             <table className="w-full border-collapse text-left text-xs">
-              <thead className="sticky top-0 z-10 bg-slate-100 text-slate-700 shadow-2xs dark:bg-slate-900 dark:text-slate-200">
+              <thead className="sticky top-0 z-10 bg-slate-50 text-[11px] tracking-wider text-slate-500 uppercase shadow-2xs dark:bg-slate-900 dark:text-slate-400">
                 <tr>
                   <th className="w-14 border-r border-b border-slate-200 px-3 py-2.5 text-right font-mono text-[11px] font-medium text-slate-400 dark:border-slate-800">
                     #
@@ -563,31 +752,49 @@ export default function CsvReaderTool({ initialFile, onConsumeInitialFile }: Too
                   {visibleColIndices.map((colIdx) => {
                     const header = parsed.headers[colIdx];
                     const isSorted = sortCol === colIdx;
+                    const isPinned = pinnedCols.has(colIdx);
                     const colStat = stats[colIdx];
                     const isNum = colStat?.type === 'number';
                     return (
                       <th
                         key={`${header}-${colIdx}`}
-                        className="border-r border-b border-slate-200 px-3 py-2.5 font-semibold whitespace-nowrap select-none dark:border-slate-800"
+                        className={`border-r border-b border-slate-200 px-3 py-2.5 font-semibold whitespace-nowrap select-none dark:border-slate-800 ${
+                          isPinned ? 'bg-blue-50/70 text-blue-700 dark:bg-blue-950/40 dark:text-blue-300' : ''
+                        }`}
                       >
-                        <button
-                          type="button"
-                          onClick={() => handleSortClick(colIdx)}
-                          className={`flex w-full items-center gap-1.5 hover:text-blue-600 dark:hover:text-blue-400 ${
-                            isNum ? 'justify-end' : 'justify-between'
-                          }`}
-                        >
-                          <span className="truncate">{header}</span>
-                          {isSorted ? (
-                            sortDir === 'asc' ? (
-                              <ArrowUp className="h-3.5 w-3.5 shrink-0 text-blue-600 dark:text-blue-400" />
+                        <div className="flex items-center justify-between gap-1.5">
+                          <button
+                            type="button"
+                            onClick={() => togglePinColumn(colIdx)}
+                            title={isPinned ? 'Unpin column' : 'Pin column first'}
+                            className={`rounded p-0.5 transition-colors ${
+                              isPinned
+                                ? 'text-blue-600 dark:text-blue-400'
+                                : 'text-slate-300 hover:text-slate-600 dark:text-slate-600 dark:hover:text-slate-300'
+                            }`}
+                          >
+                            <Pin className="h-3 w-3" />
+                          </button>
+
+                          <button
+                            type="button"
+                            onClick={() => handleSortClick(colIdx)}
+                            className={`flex min-w-0 flex-1 items-center gap-1.5 hover:text-blue-600 dark:hover:text-blue-400 ${
+                              isNum ? 'justify-end' : 'justify-between'
+                            }`}
+                          >
+                            <span className="truncate">{header}</span>
+                            {isSorted ? (
+                              sortDir === 'asc' ? (
+                                <ArrowUp className="h-3.5 w-3.5 shrink-0 text-blue-600 dark:text-blue-400" />
+                              ) : (
+                                <ArrowDown className="h-3.5 w-3.5 shrink-0 text-blue-600 dark:text-blue-400" />
+                              )
                             ) : (
-                              <ArrowDown className="h-3.5 w-3.5 shrink-0 text-blue-600 dark:text-blue-400" />
-                            )
-                          ) : (
-                            <ArrowUpDown className="h-3 w-3 shrink-0 opacity-35" />
-                          )}
-                        </button>
+                              <ArrowUpDown className="h-3 w-3 shrink-0 opacity-35" />
+                            )}
+                          </button>
+                        </div>
                       </th>
                     );
                   })}
@@ -600,7 +807,7 @@ export default function CsvReaderTool({ initialFile, onConsumeInitialFile }: Too
                     <tr
                       key={rowIdx}
                       onClick={() => setSelectedRowIndex(rowIdx)}
-                      className="cursor-pointer transition-colors hover:bg-blue-50/60 dark:hover:bg-blue-950/30"
+                      className="cursor-pointer transition-colors hover:bg-blue-50/50 dark:hover:bg-blue-950/30"
                     >
                       <td className="border-r border-slate-100 px-3 py-2 text-right font-mono text-[11px] text-slate-400 tabular-nums dark:border-slate-800/80">
                         {rowIdx + 1}
@@ -608,19 +815,26 @@ export default function CsvReaderTool({ initialFile, onConsumeInitialFile }: Too
                       {visibleColIndices.map((colIdx) => {
                         const value = row[colIdx] ?? '';
                         const isNum = stats[colIdx]?.type === 'number';
+                        const isPinned = pinnedCols.has(colIdx);
                         return (
                           <td
                             key={colIdx}
                             className={`max-w-[320px] truncate border-r border-slate-100 px-3 py-2 dark:border-slate-800/80 ${
                               isNum ? 'text-right font-mono tabular-nums' : ''
                             } ${
-                              value === ''
-                                ? 'text-slate-300 dark:text-slate-700'
-                                : 'text-slate-800 dark:text-slate-200'
+                              isPinned
+                                ? 'bg-blue-50/25 font-medium text-blue-700 dark:bg-blue-950/15 dark:text-blue-300'
+                                : value === ''
+                                  ? 'text-slate-300 dark:text-slate-700'
+                                  : 'text-slate-800 dark:text-slate-200'
                             }`}
                             title={value}
                           >
-                            {value === '' ? '—' : value}
+                            {value === '' ? (
+                              '—'
+                            ) : (
+                              <HighlightedCell text={value} query={searchQuery} />
+                            )}
                           </td>
                         );
                       })}
@@ -634,7 +848,7 @@ export default function CsvReaderTool({ initialFile, onConsumeInitialFile }: Too
                       colSpan={visibleColIndices.length + 1}
                       className="px-6 py-12 text-center text-sm text-slate-500 dark:text-slate-400"
                     >
-                      No rows match "{searchQuery}".
+                      No rows match &quot;{searchQuery}&quot;.
                     </td>
                   </tr>
                 )}
@@ -669,7 +883,7 @@ export default function CsvReaderTool({ initialFile, onConsumeInitialFile }: Too
                   type="button"
                   disabled={safePage <= 1}
                   onClick={() => setPage((p) => Math.max(1, p - 1))}
-                  className="rounded-lg border border-slate-200 p-1.5 disabled:opacity-40 hover:bg-slate-100 dark:border-slate-700 dark:hover:bg-slate-800"
+                  className="rounded-lg border border-slate-200 p-1.5 hover:bg-slate-100 disabled:opacity-40 dark:border-slate-700 dark:hover:bg-slate-800"
                   aria-label="Previous page"
                 >
                   <ChevronLeft className="h-3.5 w-3.5" />
@@ -678,7 +892,7 @@ export default function CsvReaderTool({ initialFile, onConsumeInitialFile }: Too
                   type="button"
                   disabled={safePage >= totalPages}
                   onClick={() => setPage((p) => Math.min(totalPages, p + 1))}
-                  className="rounded-lg border border-slate-200 p-1.5 disabled:opacity-40 hover:bg-slate-100 dark:border-slate-700 dark:hover:bg-slate-800"
+                  className="rounded-lg border border-slate-200 p-1.5 hover:bg-slate-100 disabled:opacity-40 dark:border-slate-700 dark:hover:bg-slate-800"
                   aria-label="Next page"
                 >
                   <ChevronRight className="h-3.5 w-3.5" />
@@ -810,7 +1024,7 @@ export default function CsvReaderTool({ initialFile, onConsumeInitialFile }: Too
                   type="button"
                   disabled={!pasteDraft.trim()}
                   onClick={handleApplyPaste}
-                  className="rounded-xl bg-blue-600 px-4 py-2 text-xs font-medium text-white hover:bg-blue-700 disabled:opacity-50"
+                  className="rounded-xl bg-blue-600 px-4 py-2 text-xs font-semibold text-white hover:bg-blue-700 disabled:opacity-50"
                 >
                   Load Data
                 </button>

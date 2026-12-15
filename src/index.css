@@ -14,6 +14,18 @@
   }
 }
 
+.bg-dot-grid {
+  background-color: #f8fafc;
+  background-image: radial-gradient(rgb(203 213 225 / 0.85) 1px, transparent 1px);
+  background-size: 20px 20px;
+}
+
+.dark .bg-dot-grid {
+  background-color: #020617;
+  background-image: radial-gradient(rgb(51 65 85 / 0.55) 1px, transparent 1px);
+  background-size: 20px 20px;
+}
+
 /* Custom subtle scrollbars */
 ::-webkit-scrollbar {
   width: 8px;
