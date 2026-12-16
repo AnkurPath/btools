@@ -382,6 +382,8 @@ export default function JsonFormatterTool({ initialFile, onConsumeInitialFile }:
             type="button"
             disabled={!validation.valid}
             onClick={() => handleCopy('output', formattedOutput)}
+            title="Copy formatted JSON output"
+            aria-label="Copy formatted JSON output"
             className="inline-flex items-center gap-1.5 rounded-xl border border-slate-200 bg-white px-2.5 py-1.5 text-xs font-medium text-slate-700 hover:bg-slate-50 disabled:opacity-45 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200 dark:hover:bg-slate-700"
           >
             {copiedKey === 'output' ? (
@@ -389,13 +391,15 @@ export default function JsonFormatterTool({ initialFile, onConsumeInitialFile }:
             ) : (
               <Copy className="h-3.5 w-3.5" />
             )}
-            {copiedKey === 'output' ? 'Copied' : 'Copy'}
+            {copiedKey === 'output' ? 'Copied JSON' : 'Copy JSON'}
           </button>
 
           <button
             type="button"
             disabled={!validation.valid}
             onClick={handleDownload}
+            title="Download formatted JSON file"
+            aria-label="Download formatted JSON file"
             className="inline-flex items-center gap-1.5 rounded-xl border border-slate-200 bg-white px-2.5 py-1.5 text-xs font-medium text-slate-700 hover:bg-slate-50 disabled:opacity-45 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200 dark:hover:bg-slate-700"
           >
             <Download className="h-3.5 w-3.5" />
@@ -448,31 +452,59 @@ export default function JsonFormatterTool({ initialFile, onConsumeInitialFile }:
 
         {/* Output Pane */}
         <div className="flex min-h-0 flex-1 flex-col bg-white md:w-1/2 dark:bg-slate-950">
-          <div className="flex items-center justify-between border-b border-slate-200 px-4 py-1.5 text-[11px] font-medium text-slate-500 dark:border-slate-800 dark:text-slate-400">
+          <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-200 px-4 py-1.5 text-[11px] font-medium text-slate-500 dark:border-slate-800 dark:text-slate-400">
             <span>{outputView === 'tree' ? 'TREE INSPECTOR' : 'FORMATTED OUTPUT'}</span>
-            {outputView === 'tree' && validation.valid && (
+            {validation.valid && (
               <div className="flex items-center gap-2">
+                {outputView === 'tree' && (
+                  <>
+                    <button
+                      type="button"
+                      onClick={() =>
+                        setExpandSignal((prev) => ({
+                          version: (prev?.version ?? 0) + 1,
+                          expanded: true,
+                        }))
+                      }
+                      className="hover:text-slate-900 dark:hover:text-white"
+                    >
+                      Expand all
+                    </button>
+                    <span>•</span>
+                    <button
+                      type="button"
+                      onClick={() =>
+                        setExpandSignal((prev) => ({
+                          version: (prev?.version ?? 0) + 1,
+                          expanded: false,
+                        }))
+                      }
+                      className="hover:text-slate-900 dark:hover:text-white"
+                    >
+                      Collapse all
+                    </button>
+                    <span>•</span>
+                  </>
+                )}
                 <button
                   type="button"
-                  onClick={() =>
-                    setExpandSignal((prev) => ({ version: (prev?.version ?? 0) + 1, expanded: true }))
-                  }
-                  className="hover:text-slate-900 dark:hover:text-white"
+                  onClick={() => handleCopy('pane-json', formattedOutput)}
+                  className="inline-flex items-center gap-1 font-medium text-blue-600 hover:underline dark:text-blue-400"
                 >
-                  Expand all
+                  {copiedKey === 'pane-json' ? 'Copied!' : 'Copy JSON'}
                 </button>
                 <span>•</span>
                 <button
                   type="button"
                   onClick={() =>
-                    setExpandSignal((prev) => ({
-                      version: (prev?.version ?? 0) + 1,
-                      expanded: false,
-                    }))
+                    handleCopy(
+                      'pane-min',
+                      formatJsonValue(validation.value, { indent, minify: true, sortKeys })
+                    )
                   }
                   className="hover:text-slate-900 dark:hover:text-white"
                 >
-                  Collapse all
+                  {copiedKey === 'pane-min' ? 'Copied Minified!' : 'Copy Minified'}
                 </button>
               </div>
             )}
