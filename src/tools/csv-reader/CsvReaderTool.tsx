@@ -14,10 +14,15 @@ import {
   Copy,
   Download,
   FileSpreadsheet,
+  Filter,
+  Pencil,
   Pin,
   Play,
+  Plus,
+  RotateCcw,
   Search,
   ShieldCheck,
+  Trash2,
   Upload,
   X,
   Zap,
@@ -26,6 +31,7 @@ import type { ToolProps } from '../types';
 import { copyToClipboard, downloadTextFile, formatBytes } from '../../utils/format';
 import {
   computeColumnStats,
+  filterRowIndices,
   formatDelimiterLabel,
   parseCsvText,
   SAMPLE_CSV_DATASETS,
@@ -74,7 +80,18 @@ export default function CsvReaderTool({ initialFile, onConsumeInitialFile }: Too
 
   const [delimiter, setDelimiter] = useState<DelimiterOption>('auto');
   const [hasHeader, setHasHeader] = useState<boolean>(true);
+
+  const [editableHeaders, setEditableHeaders] = useState<string[]>([]);
+  const [editableRows, setEditableRows] = useState<string[][]>([]);
+  const [isEdited, setIsEdited] = useState<boolean>(false);
+  const [editingCell, setEditingCell] = useState<{ row: number; col: number } | null>(null);
+  const [editingDraft, setEditingDraft] = useState<string>('');
+
   const [searchQuery, setSearchQuery] = useState<string>('');
+  const [searchColumn, setSearchColumn] = useState<number | 'all'>('all');
+  const [columnFilters, setColumnFilters] = useState<Record<number, string>>({});
+  const [showColumnFilters, setShowColumnFilters] = useState<boolean>(false);
+
   const [sortCol, setSortCol] = useState<number | null>(null);
   const [sortDir, setSortDir] = useState<'asc' | 'desc'>('asc');
 
@@ -102,11 +119,14 @@ export default function CsvReaderTool({ initialFile, onConsumeInitialFile }: Too
       setFileName(file.name);
       setFileSize(file.size);
       setSearchQuery('');
+      setSearchColumn('all');
+      setColumnFilters({});
       setSortCol(null);
       setHiddenCols(new Set());
       setPinnedCols(new Set());
       setPage(1);
       setSelectedRowIndex(null);
+      setEditingCell(null);
     };
     reader.readAsText(file);
   };
@@ -123,37 +143,45 @@ export default function CsvReaderTool({ initialFile, onConsumeInitialFile }: Too
     [rawText, delimiter, hasHeader]
   );
 
+  useEffect(() => {
+    setEditableHeaders(parsed.headers);
+    setEditableRows(parsed.rows.map((r) => [...r]));
+    setIsEdited(false);
+    setEditingCell(null);
+    setSelectedRowIndex(null);
+  }, [parsed]);
+
   const stats = useMemo(
-    () => computeColumnStats(parsed.headers, parsed.rows),
-    [parsed.headers, parsed.rows]
+    () => computeColumnStats(editableHeaders, editableRows),
+    [editableHeaders, editableRows]
   );
 
   const visibleColIndices = useMemo(() => {
-    const allVisible = parsed.headers.map((_, idx) => idx).filter((idx) => !hiddenCols.has(idx));
+    const allVisible = editableHeaders.map((_, idx) => idx).filter((idx) => !hiddenCols.has(idx));
     const pinned = allVisible.filter((idx) => pinnedCols.has(idx));
     const unpinned = allVisible.filter((idx) => !pinnedCols.has(idx));
     return [...pinned, ...unpinned];
-  }, [parsed.headers, hiddenCols, pinnedCols]);
+  }, [editableHeaders, hiddenCols, pinnedCols]);
 
-  const filteredIndices = useMemo(() => {
-    const q = searchQuery.trim().toLowerCase();
-    if (!q) {
-      return parsed.rows.map((_, idx) => idx);
-    }
-    const result: number[] = [];
-    for (let i = 0; i < parsed.rows.length; i += 1) {
-      const row = parsed.rows[i];
-      if (row.some((cell) => cell.toLowerCase().includes(q))) {
-        result.push(i);
-      }
-    }
-    return result;
-  }, [parsed.rows, searchQuery]);
+  const activeColFilterCount = useMemo(
+    () => Object.values(columnFilters).filter((v) => v.trim().length > 0).length,
+    [columnFilters]
+  );
+
+  const filteredIndices = useMemo(
+    () =>
+      filterRowIndices(editableRows, {
+        searchQuery,
+        searchColumn,
+        columnFilters,
+      }),
+    [editableRows, searchQuery, searchColumn, columnFilters]
+  );
 
   const sortedIndices = useMemo(() => {
     const colType = sortCol !== null ? stats[sortCol]?.type : undefined;
-    return sortRowIndices(filteredIndices, parsed.rows, sortCol, sortDir, colType);
-  }, [filteredIndices, parsed.rows, sortCol, sortDir, stats]);
+    return sortRowIndices(filteredIndices, editableRows, sortCol, sortDir, colType);
+  }, [filteredIndices, editableRows, sortCol, sortDir, stats]);
 
   const totalPages = Math.max(1, Math.ceil(sortedIndices.length / pageSize));
   const safePage = Math.min(page, totalPages);
@@ -165,7 +193,7 @@ export default function CsvReaderTool({ initialFile, onConsumeInitialFile }: Too
 
   useEffect(() => {
     setPage(1);
-  }, [searchQuery, pageSize, sortCol, sortDir]);
+  }, [searchQuery, searchColumn, columnFilters, pageSize, sortCol, sortDir]);
 
   const handleSortClick = (colIdx: number) => {
     if (sortCol !== colIdx) {
@@ -195,11 +223,71 @@ export default function CsvReaderTool({ initialFile, onConsumeInitialFile }: Too
       const next = new Set(prev);
       if (next.has(colIdx)) {
         next.delete(colIdx);
-      } else if (parsed.headers.length - next.size > 1) {
+      } else if (editableHeaders.length - next.size > 1) {
         next.add(colIdx);
       }
       return next;
     });
+  };
+
+  const updateCellValue = (rowIdx: number, colIdx: number, nextValue: string) => {
+    setEditableRows((prev) => {
+      const current = prev[rowIdx]?.[colIdx] ?? '';
+      if (current === nextValue) return prev;
+      const copy = [...prev];
+      const rowCopy = [...(copy[rowIdx] ?? [])];
+      rowCopy[colIdx] = nextValue;
+      copy[rowIdx] = rowCopy;
+      return copy;
+    });
+    setIsEdited(true);
+  };
+
+  const startCellEdit = (rowIdx: number, colIdx: number) => {
+    setEditingCell({ row: rowIdx, col: colIdx });
+    setEditingDraft(editableRows[rowIdx]?.[colIdx] ?? '');
+  };
+
+  const commitCellEdit = (moveNext = false) => {
+    if (!editingCell) return;
+    const { row, col } = editingCell;
+    updateCellValue(row, col, editingDraft);
+
+    if (moveNext) {
+      const currentVisIdx = visibleColIndices.indexOf(col);
+      if (currentVisIdx !== -1 && currentVisIdx + 1 < visibleColIndices.length) {
+        const nextCol = visibleColIndices[currentVisIdx + 1];
+        setEditingCell({ row, col: nextCol });
+        setEditingDraft(editableRows[row]?.[nextCol] ?? '');
+        return;
+      }
+    }
+    setEditingCell(null);
+  };
+
+  const handleAddRow = () => {
+    const newRow = new Array<string>(editableHeaders.length).fill('');
+    const newIdx = editableRows.length;
+    setEditableRows((prev) => [...prev, newRow]);
+    setIsEdited(true);
+    setSelectedRowIndex(newIdx);
+  };
+
+  const handleDeleteRow = (rowIdx: number) => {
+    setEditableRows((prev) => prev.filter((_, i) => i !== rowIdx));
+    setIsEdited(true);
+    setSelectedRowIndex(null);
+    if (editingCell?.row === rowIdx) {
+      setEditingCell(null);
+    }
+  };
+
+  const handleResetEdits = () => {
+    setEditableHeaders(parsed.headers);
+    setEditableRows(parsed.rows.map((r) => [...r]));
+    setIsEdited(false);
+    setEditingCell(null);
+    setSelectedRowIndex(null);
   };
 
   const handleCopy = async (key: string, text: string) => {
@@ -211,9 +299,9 @@ export default function CsvReaderTool({ initialFile, onConsumeInitialFile }: Too
   };
 
   const getExportData = () => {
-    const exportHeaders = visibleColIndices.map((idx) => parsed.headers[idx]);
+    const exportHeaders = visibleColIndices.map((idx) => editableHeaders[idx]);
     const exportRows = sortedIndices.map((rowIdx) =>
-      visibleColIndices.map((colIdx) => parsed.rows[rowIdx]?.[colIdx] ?? '')
+      visibleColIndices.map((colIdx) => editableRows[rowIdx]?.[colIdx] ?? '')
     );
     return { exportHeaders, exportRows };
   };
@@ -221,11 +309,17 @@ export default function CsvReaderTool({ initialFile, onConsumeInitialFile }: Too
   const handleDownloadCsv = () => {
     const { exportHeaders, exportRows } = getExportData();
     const baseName = fileName ? fileName.replace(/\.[^.]+$/, '') : 'export';
+    const suffix = isEdited ? '_edited' : '_filtered';
     downloadTextFile(
-      `${baseName}_filtered.csv`,
+      `${baseName}${suffix}.csv`,
       serializeToCsv(exportHeaders, exportRows),
       'text/csv;charset=utf-8'
     );
+  };
+
+  const handleCopyCsv = () => {
+    const { exportHeaders, exportRows } = getExportData();
+    handleCopy('csv', serializeToCsv(exportHeaders, exportRows));
   };
 
   const handleDownloadJson = () => {
@@ -250,6 +344,8 @@ export default function CsvReaderTool({ initialFile, onConsumeInitialFile }: Too
     setDelimiter('auto');
     setHasHeader(true);
     setSearchQuery('');
+    setSearchColumn('all');
+    setColumnFilters({});
     setSortCol(null);
     setHiddenCols(new Set());
     setPinnedCols(new Set([0]));
@@ -263,6 +359,8 @@ export default function CsvReaderTool({ initialFile, onConsumeInitialFile }: Too
     setFileName('pasted-data.csv');
     setFileSize(new Blob([pasteDraft]).size);
     setSearchQuery('');
+    setSearchColumn('all');
+    setColumnFilters({});
     setSortCol(null);
     setHiddenCols(new Set());
     setPinnedCols(new Set());
@@ -272,7 +370,13 @@ export default function CsvReaderTool({ initialFile, onConsumeInitialFile }: Too
     setPasteDraft('');
   };
 
-  const hasData = parsed.headers.length > 0;
+  const clearAllFilters = () => {
+    setSearchQuery('');
+    setSearchColumn('all');
+    setColumnFilters({});
+  };
+
+  const hasData = editableHeaders.length > 0;
 
   return (
     <div className="flex h-full flex-col">
@@ -300,7 +404,7 @@ export default function CsvReaderTool({ initialFile, onConsumeInitialFile }: Too
                   Spreadsheet Workspace
                 </h1>
                 <p className="mt-3 max-w-lg text-sm leading-relaxed text-slate-500 dark:text-slate-400">
-                  View, filter, lock columns, inspect stats, and convert CSV files instantly.
+                  View, filter, lock columns, edit inline, and convert CSV files instantly.
                   Engineered for privacy with{' '}
                   <strong className="font-semibold text-slate-700 dark:text-slate-200">
                     zero server uploads
@@ -498,13 +602,18 @@ export default function CsvReaderTool({ initialFile, onConsumeInitialFile }: Too
                 <span className="max-w-[180px] truncate font-semibold text-slate-900 dark:text-white">
                   {fileName || 'Untitled'}
                 </span>
+                {isEdited && (
+                  <span className="rounded-md bg-amber-100 px-1.5 py-0.5 text-[10px] font-semibold text-amber-800 dark:bg-amber-950/70 dark:text-amber-300">
+                    Edited
+                  </span>
+                )}
                 <span className="text-slate-400">•</span>
                 <span className="text-slate-600 dark:text-slate-300">
                   {formatBytes(fileSize)}
                 </span>
                 <span className="text-slate-400">•</span>
                 <span className="tabular-nums text-slate-600 dark:text-slate-300">
-                  {parsed.rows.length.toLocaleString()} rows × {parsed.headers.length} cols
+                  {editableRows.length.toLocaleString()} rows × {editableHeaders.length} cols
                 </span>
               </div>
 
@@ -535,6 +644,46 @@ export default function CsvReaderTool({ initialFile, onConsumeInitialFile }: Too
             </div>
 
             <div className="flex flex-wrap items-center gap-2">
+              <button
+                type="button"
+                onClick={handleAddRow}
+                className="inline-flex items-center gap-1 rounded-xl border border-slate-200 bg-white px-2.5 py-1.5 text-xs font-medium text-slate-700 hover:bg-slate-50 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200 dark:hover:bg-slate-700"
+                title="Add a new row"
+              >
+                <Plus className="h-3.5 w-3.5" />
+                Add Row
+              </button>
+
+              {isEdited && (
+                <button
+                  type="button"
+                  onClick={handleResetEdits}
+                  className="inline-flex items-center gap-1 rounded-xl border border-amber-300 bg-amber-50 px-2.5 py-1.5 text-xs font-medium text-amber-800 hover:bg-amber-100 dark:border-amber-800 dark:bg-amber-950/50 dark:text-amber-200"
+                  title="Discard edits and revert to original"
+                >
+                  <RotateCcw className="h-3.5 w-3.5" />
+                  Reset
+                </button>
+              )}
+
+              <button
+                type="button"
+                onClick={() => setShowColumnFilters((s) => !s)}
+                className={`inline-flex items-center gap-1.5 rounded-xl border px-2.5 py-1.5 text-xs font-medium transition-colors ${
+                  showColumnFilters || activeColFilterCount > 0
+                    ? 'border-blue-500 bg-blue-50 text-blue-700 dark:bg-blue-950/60 dark:text-blue-300'
+                    : 'border-slate-200 bg-white text-slate-700 hover:bg-slate-50 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200 dark:hover:bg-slate-700'
+                }`}
+              >
+                <Filter className="h-3.5 w-3.5" />
+                Column Filters
+                {activeColFilterCount > 0 && (
+                  <span className="rounded-full bg-blue-600 px-1.5 py-0.2 text-[10px] text-white">
+                    {activeColFilterCount}
+                  </span>
+                )}
+              </button>
+
               <button
                 type="button"
                 onClick={() => setShowStatsPanel((s) => !s)}
@@ -570,7 +719,7 @@ export default function CsvReaderTool({ initialFile, onConsumeInitialFile }: Too
                       </button>
                     </div>
                     <div className="max-h-60 space-y-0.5 overflow-y-auto">
-                      {parsed.headers.map((header, idx) => (
+                      {editableHeaders.map((header, idx) => (
                         <label
                           key={`${header}-${idx}`}
                           className="flex cursor-pointer items-center gap-2 rounded-lg px-2 py-1.5 text-xs text-slate-700 hover:bg-slate-100 dark:text-slate-200 dark:hover:bg-slate-800"
@@ -591,9 +740,22 @@ export default function CsvReaderTool({ initialFile, onConsumeInitialFile }: Too
 
               <button
                 type="button"
+                onClick={handleCopyCsv}
+                className="inline-flex items-center gap-1.5 rounded-xl border border-slate-200 bg-white px-2.5 py-1.5 text-xs font-medium text-slate-700 hover:bg-slate-50 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200 dark:hover:bg-slate-700"
+              >
+                {copiedKey === 'csv' ? (
+                  <Check className="h-3.5 w-3.5 text-emerald-600" />
+                ) : (
+                  <Copy className="h-3.5 w-3.5" />
+                )}
+                {copiedKey === 'csv' ? 'Copied' : 'Copy CSV'}
+              </button>
+
+              <button
+                type="button"
                 onClick={handleDownloadCsv}
                 className="inline-flex items-center gap-1.5 rounded-xl border border-slate-200 bg-white px-2.5 py-1.5 text-xs font-medium text-slate-700 hover:bg-slate-50 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200 dark:hover:bg-slate-700"
-                title="Download filtered rows as CSV"
+                title="Download current rows as CSV"
               >
                 <Download className="h-3.5 w-3.5" />
                 CSV
@@ -603,7 +765,7 @@ export default function CsvReaderTool({ initialFile, onConsumeInitialFile }: Too
                 type="button"
                 onClick={handleDownloadJson}
                 className="inline-flex items-center gap-1.5 rounded-xl border border-slate-200 bg-white px-2.5 py-1.5 text-xs font-medium text-slate-700 hover:bg-slate-50 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200 dark:hover:bg-slate-700"
-                title="Download filtered rows as JSON"
+                title="Download current rows as JSON"
               >
                 <Download className="h-3.5 w-3.5" />
                 JSON
@@ -642,26 +804,49 @@ export default function CsvReaderTool({ initialFile, onConsumeInitialFile }: Too
             </div>
           </div>
 
-          {/* Search & Parse Errors Bar */}
+          {/* Search (Global or Specific Column) & Parse Errors Bar */}
           <div className="flex flex-wrap items-center justify-between gap-3 border-b border-slate-200 bg-slate-50/90 px-4 py-2.5 dark:border-slate-800 dark:bg-slate-950/60">
-            <div className="relative min-w-[240px] max-w-md flex-1">
-              <Search className="pointer-events-none absolute top-1/2 left-3 h-3.5 w-3.5 -translate-y-1/2 text-slate-400" />
-              <input
-                type="text"
-                value={searchQuery}
-                onChange={(e) => setSearchQuery(e.target.value)}
-                placeholder="Filter rows across all columns..."
-                className="w-full rounded-xl border border-slate-200 bg-white py-1.5 pr-8 pl-9 text-xs text-slate-900 placeholder:text-slate-400 focus:border-blue-500 focus:outline-none dark:border-slate-700 dark:bg-slate-900 dark:text-slate-100"
-              />
-              {searchQuery && (
-                <button
-                  type="button"
-                  onClick={() => setSearchQuery('')}
-                  className="absolute top-1/2 right-2.5 -translate-y-1/2 text-slate-400 hover:text-slate-600 dark:hover:text-slate-200"
-                >
-                  <X className="h-3.5 w-3.5" />
-                </button>
-              )}
+            <div className="flex min-w-[260px] max-w-xl flex-1 items-center gap-2">
+              <select
+                value={searchColumn === 'all' ? 'all' : String(searchColumn)}
+                onChange={(e) =>
+                  setSearchColumn(e.target.value === 'all' ? 'all' : Number(e.target.value))
+                }
+                aria-label="Search target column"
+                className="max-w-[180px] rounded-xl border border-slate-200 bg-white px-2.5 py-1.5 text-xs font-medium text-slate-700 focus:border-blue-500 focus:outline-none dark:border-slate-700 dark:bg-slate-900 dark:text-slate-200"
+              >
+                <option value="all">Search: All columns</option>
+                {editableHeaders.map((header, idx) => (
+                  <option key={`${header}-${idx}`} value={idx}>
+                    Column: {header}
+                  </option>
+                ))}
+              </select>
+
+              <div className="relative flex-1">
+                <Search className="pointer-events-none absolute top-1/2 left-3 h-3.5 w-3.5 -translate-y-1/2 text-slate-400" />
+                <input
+                  type="text"
+                  value={searchQuery}
+                  onChange={(e) => setSearchQuery(e.target.value)}
+                  placeholder={
+                    searchColumn === 'all'
+                      ? 'Filter rows across all columns...'
+                      : `Filter in "${editableHeaders[searchColumn] ?? ''}"...`
+                  }
+                  className="w-full rounded-xl border border-slate-200 bg-white py-1.5 pr-8 pl-9 text-xs text-slate-900 placeholder:text-slate-400 focus:border-blue-500 focus:outline-none dark:border-slate-700 dark:bg-slate-900 dark:text-slate-100"
+                />
+                {searchQuery && (
+                  <button
+                    type="button"
+                    onClick={() => setSearchQuery('')}
+                    aria-label="Clear search"
+                    className="absolute top-1/2 right-2.5 -translate-y-1/2 text-slate-400 hover:text-slate-600 dark:hover:text-slate-200"
+                  >
+                    <X className="h-3.5 w-3.5" />
+                  </button>
+                )}
+              </div>
             </div>
 
             <div className="flex flex-wrap items-center gap-3 text-xs text-slate-500 dark:text-slate-400">
@@ -680,8 +865,18 @@ export default function CsvReaderTool({ initialFile, onConsumeInitialFile }: Too
                 <strong className="text-slate-800 dark:text-slate-200">
                   {sortedIndices.length.toLocaleString()}
                 </strong>{' '}
-                of {parsed.rows.length.toLocaleString()} rows
+                of {editableRows.length.toLocaleString()} rows
               </span>
+
+              {(searchQuery || searchColumn !== 'all' || activeColFilterCount > 0) && (
+                <button
+                  type="button"
+                  onClick={clearAllFilters}
+                  className="rounded-lg bg-slate-200/70 px-2 py-1 text-[11px] font-medium text-slate-700 hover:bg-slate-300/70 dark:bg-slate-800 dark:text-slate-300"
+                >
+                  Clear filters
+                </button>
+              )}
 
               {sortCol !== null && (
                 <button
@@ -689,7 +884,7 @@ export default function CsvReaderTool({ initialFile, onConsumeInitialFile }: Too
                   onClick={() => setSortCol(null)}
                   className="rounded-lg bg-slate-200/70 px-2 py-1 text-[11px] font-medium text-slate-700 hover:bg-slate-300/70 dark:bg-slate-800 dark:text-slate-300"
                 >
-                  Clear sort ({parsed.headers[sortCol]})
+                  Clear sort ({editableHeaders[sortCol]})
                 </button>
               )}
             </div>
@@ -746,11 +941,11 @@ export default function CsvReaderTool({ initialFile, onConsumeInitialFile }: Too
             <table className="w-full border-collapse text-left text-xs">
               <thead className="sticky top-0 z-10 bg-slate-50 text-[11px] tracking-wider text-slate-500 uppercase shadow-2xs dark:bg-slate-900 dark:text-slate-400">
                 <tr>
-                  <th className="w-14 border-r border-b border-slate-200 px-3 py-2.5 text-right font-mono text-[11px] font-medium text-slate-400 dark:border-slate-800">
+                  <th className="w-16 border-r border-b border-slate-200 px-3 py-2.5 text-right font-mono text-[11px] font-medium text-slate-400 dark:border-slate-800">
                     #
                   </th>
                   {visibleColIndices.map((colIdx) => {
-                    const header = parsed.headers[colIdx];
+                    const header = editableHeaders[colIdx];
                     const isSorted = sortCol === colIdx;
                     const isPinned = pinnedCols.has(colIdx);
                     const colStat = stats[colIdx];
@@ -759,7 +954,9 @@ export default function CsvReaderTool({ initialFile, onConsumeInitialFile }: Too
                       <th
                         key={`${header}-${colIdx}`}
                         className={`border-r border-b border-slate-200 px-3 py-2.5 font-semibold whitespace-nowrap select-none dark:border-slate-800 ${
-                          isPinned ? 'bg-blue-50/70 text-blue-700 dark:bg-blue-950/40 dark:text-blue-300' : ''
+                          isPinned
+                            ? 'bg-blue-50/70 text-blue-700 dark:bg-blue-950/40 dark:text-blue-300'
+                            : ''
                         }`}
                       >
                         <div className="flex items-center justify-between gap-1.5">
@@ -799,41 +996,146 @@ export default function CsvReaderTool({ initialFile, onConsumeInitialFile }: Too
                     );
                   })}
                 </tr>
+
+                {/* Per-Column Filter Inputs Row */}
+                {showColumnFilters && (
+                  <tr className="bg-white normal-case dark:bg-slate-950">
+                    <th className="border-r border-b border-slate-200 px-2 py-1.5 text-right font-mono text-[10px] font-normal text-slate-400 dark:border-slate-800">
+                      <Filter className="ml-auto h-3 w-3" />
+                    </th>
+                    {visibleColIndices.map((colIdx) => {
+                      const header = editableHeaders[colIdx];
+                      const val = columnFilters[colIdx] ?? '';
+                      return (
+                        <th
+                          key={`filter-${colIdx}`}
+                          className="border-r border-b border-slate-200 p-1.5 font-normal dark:border-slate-800"
+                        >
+                          <div className="relative">
+                            <input
+                              type="text"
+                              value={val}
+                              onChange={(e) =>
+                                setColumnFilters((prev) => ({
+                                  ...prev,
+                                  [colIdx]: e.target.value,
+                                }))
+                              }
+                              placeholder={`Filter ${header}...`}
+                              aria-label={`Filter ${header}`}
+                              className="w-full min-w-[90px] rounded-lg border border-slate-200 bg-slate-50 px-2 py-1 pr-6 text-[11px] text-slate-800 placeholder:text-slate-400 focus:border-blue-500 focus:bg-white focus:outline-none dark:border-slate-700 dark:bg-slate-900 dark:text-slate-100"
+                            />
+                            {val && (
+                              <button
+                                type="button"
+                                onClick={() =>
+                                  setColumnFilters((prev) => ({
+                                    ...prev,
+                                    [colIdx]: '',
+                                  }))
+                                }
+                                aria-label={`Clear ${header} filter`}
+                                className="absolute top-1/2 right-1.5 -translate-y-1/2 text-slate-400 hover:text-slate-700 dark:hover:text-slate-200"
+                              >
+                                <X className="h-3 w-3" />
+                              </button>
+                            )}
+                          </div>
+                        </th>
+                      );
+                    })}
+                  </tr>
+                )}
               </thead>
               <tbody className="divide-y divide-slate-100 dark:divide-slate-800/80">
                 {pagedIndices.map((rowIdx) => {
-                  const row = parsed.rows[rowIdx];
+                  const row = editableRows[rowIdx] ?? [];
                   return (
                     <tr
                       key={rowIdx}
-                      onClick={() => setSelectedRowIndex(rowIdx)}
-                      className="cursor-pointer transition-colors hover:bg-blue-50/50 dark:hover:bg-blue-950/30"
+                      className="transition-colors hover:bg-blue-50/40 dark:hover:bg-blue-950/20"
                     >
-                      <td className="border-r border-slate-100 px-3 py-2 text-right font-mono text-[11px] text-slate-400 tabular-nums dark:border-slate-800/80">
-                        {rowIdx + 1}
+                      <td className="border-r border-slate-100 px-2 py-1.5 text-right font-mono text-[11px] text-slate-400 tabular-nums dark:border-slate-800/80">
+                        <button
+                          type="button"
+                          onClick={() => setSelectedRowIndex(rowIdx)}
+                          title="Inspect / edit full row"
+                          className="w-full rounded px-1 py-0.5 text-right hover:bg-blue-100 hover:text-blue-700 dark:hover:bg-blue-900/50 dark:hover:text-blue-300"
+                        >
+                          {rowIdx + 1}
+                        </button>
                       </td>
                       {visibleColIndices.map((colIdx) => {
                         const value = row[colIdx] ?? '';
                         const isNum = stats[colIdx]?.type === 'number';
                         const isPinned = pinnedCols.has(colIdx);
+                        const isEditing =
+                          editingCell?.row === rowIdx && editingCell?.col === colIdx;
+                        const activeHighlight =
+                          (columnFilters[colIdx] ?? '').trim() ||
+                          (searchColumn === 'all' || searchColumn === colIdx ? searchQuery : '');
+
                         return (
                           <td
                             key={colIdx}
-                            className={`max-w-[320px] truncate border-r border-slate-100 px-3 py-2 dark:border-slate-800/80 ${
-                              isNum ? 'text-right font-mono tabular-nums' : ''
-                            } ${
+                            onDoubleClick={() => startCellEdit(rowIdx, colIdx)}
+                            className={`group max-w-[320px] border-r border-slate-100 dark:border-slate-800/80 ${
+                              isEditing ? 'p-1' : 'px-3 py-2'
+                            } ${isNum ? 'text-right font-mono tabular-nums' : ''} ${
                               isPinned
                                 ? 'bg-blue-50/25 font-medium text-blue-700 dark:bg-blue-950/15 dark:text-blue-300'
                                 : value === ''
                                   ? 'text-slate-300 dark:text-slate-700'
                                   : 'text-slate-800 dark:text-slate-200'
                             }`}
-                            title={value}
+                            title={isEditing ? undefined : `${value} (double-click to edit)`}
                           >
-                            {value === '' ? (
-                              '—'
+                            {isEditing ? (
+                              <input
+                                type="text"
+                                autoFocus
+                                value={editingDraft}
+                                onChange={(e) => setEditingDraft(e.target.value)}
+                                onBlur={() => commitCellEdit(false)}
+                                onKeyDown={(e) => {
+                                  if (e.key === 'Enter') {
+                                    e.preventDefault();
+                                    commitCellEdit(false);
+                                  } else if (e.key === 'Tab') {
+                                    e.preventDefault();
+                                    commitCellEdit(true);
+                                  } else if (e.key === 'Escape') {
+                                    e.preventDefault();
+                                    setEditingCell(null);
+                                  }
+                                }}
+                                aria-label={`Edit ${editableHeaders[colIdx]} row ${rowIdx + 1}`}
+                                className={`w-full min-w-[80px] rounded-md border border-blue-500 bg-white px-2 py-1 text-xs text-slate-900 ring-2 ring-blue-500/20 focus:outline-none dark:bg-slate-900 dark:text-white ${
+                                  isNum ? 'text-right font-mono' : ''
+                                }`}
+                              />
                             ) : (
-                              <HighlightedCell text={value} query={searchQuery} />
+                              <div className="flex items-center justify-between gap-1.5">
+                                <span
+                                  className={`min-w-0 flex-1 truncate ${
+                                    isNum ? 'text-right' : ''
+                                  }`}
+                                >
+                                  {value === '' ? (
+                                    '—'
+                                  ) : (
+                                    <HighlightedCell text={value} query={activeHighlight} />
+                                  )}
+                                </span>
+                                <button
+                                  type="button"
+                                  onClick={() => startCellEdit(rowIdx, colIdx)}
+                                  aria-label={`Edit ${editableHeaders[colIdx]} row ${rowIdx + 1}`}
+                                  className="hidden shrink-0 rounded p-0.5 text-slate-400 group-hover:inline-flex hover:bg-slate-200 hover:text-slate-700 dark:hover:bg-slate-800 dark:hover:text-slate-200"
+                                >
+                                  <Pencil className="h-3 w-3" />
+                                </button>
+                              </div>
                             )}
                           </td>
                         );
@@ -848,7 +1150,7 @@ export default function CsvReaderTool({ initialFile, onConsumeInitialFile }: Too
                       colSpan={visibleColIndices.length + 1}
                       className="px-6 py-12 text-center text-sm text-slate-500 dark:text-slate-400"
                     >
-                      No rows match &quot;{searchQuery}&quot;.
+                      No rows match the current filter.
                     </td>
                   </tr>
                 )}
@@ -871,7 +1173,9 @@ export default function CsvReaderTool({ initialFile, onConsumeInitialFile }: Too
                   </option>
                 ))}
               </select>
-              <span className="hidden text-slate-400 sm:inline">• Click any row to inspect</span>
+              <span className="hidden text-slate-400 sm:inline">
+                • Double-click any cell to edit • Click row # to inspect/edit row
+              </span>
             </div>
 
             <div className="flex items-center gap-2">
@@ -903,8 +1207,8 @@ export default function CsvReaderTool({ initialFile, onConsumeInitialFile }: Too
         </div>
       )}
 
-      {/* Row Inspector Modal */}
-      {selectedRowIndex !== null && parsed.rows[selectedRowIndex] && (
+      {/* Row Inspector & Editor Modal */}
+      {selectedRowIndex !== null && editableRows[selectedRowIndex] && (
         <div
           className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/50 p-4 backdrop-blur-xs"
           onClick={() => setSelectedRowIndex(null)}
@@ -919,19 +1223,27 @@ export default function CsvReaderTool({ initialFile, onConsumeInitialFile }: Too
             <div className="flex items-center justify-between border-b border-slate-200 px-5 py-3.5 dark:border-slate-800">
               <div>
                 <h2 className="text-sm font-semibold text-slate-900 dark:text-white">
-                  Row #{selectedRowIndex + 1} Inspector
+                  Row #{selectedRowIndex + 1} Editor
                 </h2>
                 <p className="text-xs text-slate-500 dark:text-slate-400">
-                  {parsed.headers.length} fields
+                  {editableHeaders.length} fields — edits apply immediately
                 </p>
               </div>
               <div className="flex items-center gap-2">
                 <button
                   type="button"
+                  onClick={() => handleDeleteRow(selectedRowIndex)}
+                  className="inline-flex items-center gap-1 rounded-lg border border-rose-200 px-2.5 py-1 text-xs font-medium text-rose-600 hover:bg-rose-50 dark:border-rose-900/60 dark:text-rose-400 dark:hover:bg-rose-950/50"
+                >
+                  <Trash2 className="h-3.5 w-3.5" />
+                  Delete
+                </button>
+                <button
+                  type="button"
                   onClick={() => {
                     const obj: Record<string, string> = {};
-                    parsed.headers.forEach((h, i) => {
-                      obj[h] = parsed.rows[selectedRowIndex]?.[i] ?? '';
+                    editableHeaders.forEach((h, i) => {
+                      obj[h] = editableRows[selectedRowIndex]?.[i] ?? '';
                     });
                     handleCopy('row-json', JSON.stringify(obj, null, 2));
                   }}
@@ -955,21 +1267,21 @@ export default function CsvReaderTool({ initialFile, onConsumeInitialFile }: Too
               </div>
             </div>
 
-            <div className="divide-y divide-slate-100 overflow-y-auto px-5 py-2 dark:divide-slate-800">
-              {parsed.headers.map((header, idx) => {
-                const value = parsed.rows[selectedRowIndex]?.[idx] ?? '';
+            <div className="space-y-3 overflow-y-auto px-5 py-4">
+              {editableHeaders.map((header, idx) => {
+                const value = editableRows[selectedRowIndex]?.[idx] ?? '';
                 return (
-                  <div key={`${header}-${idx}`} className="py-2.5">
-                    <div className="text-[11px] font-semibold text-slate-500 dark:text-slate-400">
+                  <div key={`${header}-${idx}`}>
+                    <label className="block text-[11px] font-semibold text-slate-500 dark:text-slate-400">
                       {header}
-                    </div>
-                    <div className="mt-0.5 text-sm break-words text-slate-900 dark:text-slate-100">
-                      {value === '' ? (
-                        <span className="italic text-slate-400">(empty)</span>
-                      ) : (
-                        value
-                      )}
-                    </div>
+                    </label>
+                    <input
+                      type="text"
+                      value={value}
+                      onChange={(e) => updateCellValue(selectedRowIndex, idx, e.target.value)}
+                      placeholder="(empty)"
+                      className="mt-1 w-full rounded-xl border border-slate-200 bg-slate-50/70 px-3 py-1.5 text-sm text-slate-900 focus:border-blue-500 focus:bg-white focus:outline-none dark:border-slate-700 dark:bg-slate-950 dark:text-slate-100"
+                    />
                   </div>
                 );
               })}

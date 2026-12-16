@@ -11,10 +11,11 @@ Fast, 100% client-side browser utilities built with React, TypeScript, Vite, and
 ### CSV & TSV Reader
 - Drag-and-drop, file picker (`.csv`, `.tsv`, `.txt`), raw text paste, and built-in sample datasets
 - Auto or manual delimiter detection (`,`, `\t`, `;`, `|`) and header row toggle
-- Global search across all columns with inline match highlighting
+- Inline cell editing (double-click any cell or edit inside the Row Editor modal), plus **Add Row**, **Delete Row**, and **Reset**
+- Search across **all columns** or target a **specific column**, plus toggleable **Column Filters** for multi-column filtering with inline match highlighting
 - Numeric-aware column sorting, column pinning, and column visibility controls
 - Per-column statistics (inferred type, unique/empty counts, min/max/avg, top value)
-- Paginated table view (`25`–`500` rows/page), Row Inspector modal, and CSV/JSON export
+- Paginated table view (`25`–`500` rows/page) and CSV/JSON copy & download
 
 ### Markdown Viewer
 - **Split**, **Preview**, and **Editor** layout modes with local draft auto-save

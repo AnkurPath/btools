@@ -206,6 +206,51 @@ export function computeColumnStats(headers: string[], rows: string[][]): ColumnS
   });
 }
 
+export function filterRowIndices(
+  rows: string[][],
+  options: {
+    searchQuery: string;
+    searchColumn: number | 'all';
+    columnFilters?: Record<number, string>;
+  }
+): number[] {
+  const globalQ = options.searchQuery.trim().toLowerCase();
+  const activeColFilters = Object.entries(options.columnFilters ?? {})
+    .map(([colIdx, val]) => [Number(colIdx), val.trim().toLowerCase()] as const)
+    .filter(([, val]) => val.length > 0);
+
+  if (!globalQ && activeColFilters.length === 0) {
+    return rows.map((_, idx) => idx);
+  }
+
+  const result: number[] = [];
+  for (let i = 0; i < rows.length; i += 1) {
+    const row = rows[i];
+
+    if (globalQ) {
+      if (options.searchColumn === 'all') {
+        if (!row.some((cell) => cell.toLowerCase().includes(globalQ))) continue;
+      } else {
+        const cell = (row[options.searchColumn] ?? '').toLowerCase();
+        if (!cell.includes(globalQ)) continue;
+      }
+    }
+
+    let matchesAllCols = true;
+    for (const [colIdx, colQuery] of activeColFilters) {
+      if (!(row[colIdx] ?? '').toLowerCase().includes(colQuery)) {
+        matchesAllCols = false;
+        break;
+      }
+    }
+    if (!matchesAllCols) continue;
+
+    result.push(i);
+  }
+
+  return result;
+}
+
 export function sortRowIndices(
   indices: number[],
   rows: string[][],

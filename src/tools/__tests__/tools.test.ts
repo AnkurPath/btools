@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import {
   computeColumnStats,
+  filterRowIndices,
   parseCsvText,
   serializeToJson,
   sortRowIndices,
@@ -71,6 +72,28 @@ describe('csvUtils', () => {
   it('serializes rows to JSON objects', () => {
     const json = serializeToJson(['id', 'ok'], [['1', 'yes']]);
     expect(JSON.parse(json)).toEqual([{ id: '1', ok: 'yes' }]);
+  });
+
+  it('filters rows by a specific column and per-column filters', () => {
+    const rows = [
+      ['Alice', 'Europe', 'Delivered'],
+      ['Bob', 'North America', 'Delivered'],
+      ['Europe Corp', 'APAC', 'Cancelled'],
+    ];
+
+    // Searching "europe" only in column 1 (region) should exclude row 2 ("Europe Corp")
+    expect(
+      filterRowIndices(rows, { searchQuery: 'europe', searchColumn: 1 })
+    ).toEqual([0]);
+
+    // Multi-column filters combine with AND
+    expect(
+      filterRowIndices(rows, {
+        searchQuery: '',
+        searchColumn: 'all',
+        columnFilters: { 2: 'delivered', 1: 'north' },
+      })
+    ).toEqual([1]);
   });
 });
 
