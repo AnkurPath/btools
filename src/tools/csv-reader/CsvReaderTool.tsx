@@ -109,8 +109,7 @@ export default function CsvReaderTool({ initialFile, onConsumeInitialFile }: Too
   const [viewTab, setViewTab] = useState<'table' | 'json'>('table');
   const [showExportMenu, setShowExportMenu] = useState(false);
   const [selectedRowIndex, setSelectedRowIndex] = useState<number | null>(null);
-  const [viewingCell, setViewingCell] = useState<{ row: number; col: number } | null>(null);
-  const [cellViewPrettyJson, setCellViewPrettyJson] = useState<boolean>(true);
+  const [focusedRowCol, setFocusedRowCol] = useState<number | null>(null);
   const [copiedKey, setCopiedKey] = useState<string | null>(null);
   const [localDragActive, setLocalDragActive] = useState(false);
 
@@ -131,7 +130,7 @@ export default function CsvReaderTool({ initialFile, onConsumeInitialFile }: Too
       setPinnedCols(new Set());
       setPage(1);
       setSelectedRowIndex(null);
-      setViewingCell(null);
+      setFocusedRowCol(null);
       setEditingCell(null);
     };
     reader.readAsText(file);
@@ -154,7 +153,7 @@ export default function CsvReaderTool({ initialFile, onConsumeInitialFile }: Too
     setEditableRows(parsed.rows.map((r) => [...r]));
     setIsEdited(false);
     setEditingCell(null);
-    setViewingCell(null);
+    setFocusedRowCol(null);
     setSelectedRowIndex(null);
   }, [parsed]);
 
@@ -294,7 +293,7 @@ export default function CsvReaderTool({ initialFile, onConsumeInitialFile }: Too
     setEditableRows(parsed.rows.map((r) => [...r]));
     setIsEdited(false);
     setEditingCell(null);
-    setViewingCell(null);
+    setFocusedRowCol(null);
     setSelectedRowIndex(null);
   };
 
@@ -1158,7 +1157,10 @@ export default function CsvReaderTool({ initialFile, onConsumeInitialFile }: Too
                       <td className="border-r border-slate-100 px-2 py-1.5 text-right font-mono text-[11px] text-slate-400 tabular-nums dark:border-slate-800/80">
                         <button
                           type="button"
-                          onClick={() => setSelectedRowIndex(rowIdx)}
+                          onClick={() => {
+                            setFocusedRowCol(null);
+                            setSelectedRowIndex(rowIdx);
+                          }}
                           title="Inspect / edit full row"
                           className="w-full rounded px-1 py-0.5 text-right hover:bg-blue-100 hover:text-blue-700 dark:hover:bg-blue-900/50 dark:hover:text-blue-300"
                         >
@@ -1230,9 +1232,12 @@ export default function CsvReaderTool({ initialFile, onConsumeInitialFile }: Too
                                 <span className="hidden shrink-0 items-center gap-0.5 group-hover:inline-flex">
                                   <button
                                     type="button"
-                                    onClick={() => setViewingCell({ row: rowIdx, col: colIdx })}
-                                    title="View cell"
-                                    aria-label={`View ${editableHeaders[colIdx]} row ${rowIdx + 1}`}
+                                    onClick={() => {
+                                      setFocusedRowCol(colIdx);
+                                      setSelectedRowIndex(rowIdx);
+                                    }}
+                                    title="View / edit row"
+                                    aria-label={`View row ${rowIdx + 1} (${editableHeaders[colIdx]})`}
                                     className="rounded p-0.5 text-slate-400 hover:bg-slate-200 hover:text-slate-700 dark:hover:bg-slate-800 dark:hover:text-slate-200"
                                   >
                                     <Eye className="h-3 w-3" />
@@ -1398,17 +1403,29 @@ export default function CsvReaderTool({ initialFile, onConsumeInitialFile }: Too
             <div className="space-y-3 overflow-y-auto px-5 py-4">
               {editableHeaders.map((header, idx) => {
                 const value = editableRows[selectedRowIndex]?.[idx] ?? '';
+                const isFocusedCol = focusedRowCol === idx;
                 return (
                   <div key={`${header}-${idx}`}>
-                    <label className="block text-[11px] font-semibold text-slate-500 dark:text-slate-400">
+                    <label
+                      className={`block text-[11px] font-semibold ${
+                        isFocusedCol
+                          ? 'text-blue-600 dark:text-blue-400'
+                          : 'text-slate-500 dark:text-slate-400'
+                      }`}
+                    >
                       {header}
                     </label>
                     <input
                       type="text"
+                      autoFocus={isFocusedCol}
                       value={value}
                       onChange={(e) => updateCellValue(selectedRowIndex, idx, e.target.value)}
                       placeholder="(empty)"
-                      className="mt-1 w-full rounded-xl border border-slate-200 bg-slate-50/70 px-3 py-1.5 text-sm text-slate-900 focus:border-blue-500 focus:bg-white focus:outline-none dark:border-slate-700 dark:bg-slate-950 dark:text-slate-100"
+                      className={`mt-1 w-full rounded-xl border px-3 py-1.5 text-sm text-slate-900 focus:border-blue-500 focus:bg-white focus:outline-none dark:text-slate-100 ${
+                        isFocusedCol
+                          ? 'border-blue-400 bg-blue-50/40 ring-2 ring-blue-500/15 dark:border-blue-500 dark:bg-blue-950/30'
+                          : 'border-slate-200 bg-slate-50/70 dark:border-slate-700 dark:bg-slate-950'
+                      }`}
                     />
                   </div>
                 );
@@ -1417,101 +1434,6 @@ export default function CsvReaderTool({ initialFile, onConsumeInitialFile }: Too
           </div>
         </div>
       )}
-
-      {/* Cell Viewer Modal */}
-      {viewingCell !== null && editableRows[viewingCell.row] && (() => {
-        const rawCell = editableRows[viewingCell.row]?.[viewingCell.col] ?? '';
-        const colName = editableHeaders[viewingCell.col] ?? `Column ${viewingCell.col + 1}`;
-        let formattedJson: string | null = null;
-        if (rawCell.trim().startsWith('{') || rawCell.trim().startsWith('[')) {
-          try {
-            formattedJson = JSON.stringify(JSON.parse(rawCell), null, 2);
-          } catch {
-            formattedJson = null;
-          }
-        }
-        const displayedText =
-          formattedJson && cellViewPrettyJson ? formattedJson : rawCell;
-
-        return (
-          <div
-            className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/50 p-4 backdrop-blur-xs"
-            onClick={() => setViewingCell(null)}
-          >
-            <div
-              role="dialog"
-              aria-modal="true"
-              aria-label={`View ${colName} row ${viewingCell.row + 1}`}
-              className="flex max-h-[85vh] w-full max-w-xl flex-col overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-2xl dark:border-slate-800 dark:bg-slate-900"
-              onClick={(e) => e.stopPropagation()}
-            >
-              <div className="flex items-center justify-between border-b border-slate-200 px-5 py-3.5 dark:border-slate-800">
-                <div className="min-w-0">
-                  <h2 className="truncate text-sm font-semibold text-slate-900 dark:text-white">
-                    {colName}
-                  </h2>
-                  <p className="text-xs text-slate-500 dark:text-slate-400">
-                    Row #{viewingCell.row + 1} • {rawCell.length.toLocaleString()} chars
-                  </p>
-                </div>
-                <div className="flex items-center gap-2">
-                  {formattedJson && (
-                    <button
-                      type="button"
-                      onClick={() => setCellViewPrettyJson((v) => !v)}
-                      className="rounded-lg border border-slate-200 px-2.5 py-1 text-xs font-medium text-slate-700 hover:bg-slate-100 dark:border-slate-700 dark:text-slate-200 dark:hover:bg-slate-800"
-                    >
-                      {cellViewPrettyJson ? 'Raw' : 'Pretty JSON'}
-                    </button>
-                  )}
-                  <button
-                    type="button"
-                    onClick={() => handleCopy('cell-view', displayedText)}
-                    className="inline-flex items-center gap-1.5 rounded-lg border border-slate-200 px-2.5 py-1 text-xs font-medium text-slate-700 hover:bg-slate-100 dark:border-slate-700 dark:text-slate-200 dark:hover:bg-slate-800"
-                  >
-                    {copiedKey === 'cell-view' ? (
-                      <Check className="h-3.5 w-3.5 text-emerald-600" />
-                    ) : (
-                      <Copy className="h-3.5 w-3.5" />
-                    )}
-                    {copiedKey === 'cell-view' ? 'Copied' : 'Copy'}
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => {
-                      const target = viewingCell;
-                      setViewingCell(null);
-                      startCellEdit(target.row, target.col);
-                    }}
-                    className="inline-flex items-center gap-1.5 rounded-lg border border-slate-200 px-2.5 py-1 text-xs font-medium text-slate-700 hover:bg-slate-100 dark:border-slate-700 dark:text-slate-200 dark:hover:bg-slate-800"
-                  >
-                    <Pencil className="h-3.5 w-3.5" />
-                    Edit
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => setViewingCell(null)}
-                    aria-label="Close cell viewer"
-                    className="rounded-lg p-1 text-slate-400 hover:bg-slate-100 hover:text-slate-600 dark:hover:bg-slate-800"
-                  >
-                    <X className="h-4 w-4" />
-                  </button>
-                </div>
-              </div>
-
-              <div className="min-h-0 flex-1 overflow-auto p-5">
-                {rawCell === '' ? (
-                  <p className="text-sm italic text-slate-400">(empty cell)</p>
-                ) : (
-                  <pre className="font-mono text-xs leading-relaxed break-words whitespace-pre-wrap text-slate-800 dark:text-slate-200">
-                    {displayedText}
-                  </pre>
-                )}
-              </div>
-            </div>
-          </div>
-        );
-      })()}
 
       {/* Paste Raw CSV Modal */}
       {showPasteModal && (
