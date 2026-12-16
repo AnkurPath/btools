@@ -1122,7 +1122,7 @@ export default function CsvReaderTool({ initialFile, onConsumeInitialFile }: Too
                               }
                               placeholder={`Filter ${header}...`}
                               aria-label={`Filter ${header}`}
-                              className="w-full min-w-[90px] rounded-lg border border-slate-200 bg-slate-50 px-2 py-1 pr-6 text-[11px] text-slate-800 placeholder:text-slate-400 focus:border-blue-500 focus:bg-white focus:outline-none dark:border-slate-700 dark:bg-slate-900 dark:text-slate-100"
+                              className="w-full min-w-[90px] rounded-lg border border-slate-200 bg-slate-50 px-2 py-1 pr-6 text-[11px] text-slate-800 placeholder:text-slate-400 focus:border-blue-500 focus:bg-white focus:outline-none dark:border-slate-700 dark:bg-slate-900 dark:text-slate-100 dark:focus:bg-slate-900"
                             />
                             {val && (
                               <button
@@ -1421,7 +1421,7 @@ export default function CsvReaderTool({ initialFile, onConsumeInitialFile }: Too
                       value={value}
                       onChange={(e) => updateCellValue(selectedRowIndex, idx, e.target.value)}
                       placeholder="(empty)"
-                      className={`mt-1 w-full rounded-xl border px-3 py-1.5 text-sm text-slate-900 focus:border-blue-500 focus:bg-white focus:outline-none dark:text-slate-100 ${
+                      className={`mt-1 w-full rounded-xl border px-3 py-1.5 text-sm text-slate-900 focus:border-blue-500 focus:bg-white focus:outline-none dark:text-slate-100 dark:focus:bg-slate-900 ${
                         isFocusedCol
                           ? 'border-blue-400 bg-blue-50/40 ring-2 ring-blue-500/15 dark:border-blue-500 dark:bg-blue-950/30'
                           : 'border-slate-200 bg-slate-50/70 dark:border-slate-700 dark:bg-slate-950'
@@ -1467,7 +1467,7 @@ export default function CsvReaderTool({ initialFile, onConsumeInitialFile }: Too
                 onChange={(e) => setPasteDraft(e.target.value)}
                 rows={10}
                 placeholder={'id,name,role\n1,Alice,Engineer\n2,Bob,Designer'}
-                className="w-full rounded-xl border border-slate-200 bg-slate-50 p-3 font-mono text-xs text-slate-900 focus:border-blue-500 focus:bg-white focus:outline-none dark:border-slate-700 dark:bg-slate-950 dark:text-slate-100"
+                className="w-full rounded-xl border border-slate-200 bg-slate-50 p-3 font-mono text-xs text-slate-900 focus:border-blue-500 focus:bg-white focus:outline-none dark:border-slate-700 dark:bg-slate-950 dark:text-slate-100 dark:focus:bg-slate-950"
               />
               <div className="mt-4 flex justify-end gap-2">
                 <button
