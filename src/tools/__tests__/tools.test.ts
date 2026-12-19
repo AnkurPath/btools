@@ -75,6 +75,7 @@ describe('csvUtils', () => {
     expect(JSON.parse(json)).toEqual([{ id: '1', ok: 'yes' }]);
 
     expect(serializeFullCsv(['id', 'ok'], [['1', 'yes']], true)).toBe('id,ok\r\n1,yes');
+    expect(serializeFullCsv(['id', 'ok'], [['1', 'yes']], true, '\t')).toBe('id\tok\r\n1\tyes');
     expect(serializeFullCsv(['Column 1', 'Column 2'], [['1', 'yes']], false)).toBe('1,yes');
   });
 

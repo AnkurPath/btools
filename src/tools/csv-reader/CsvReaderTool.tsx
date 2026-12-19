@@ -50,9 +50,16 @@ interface FsWritableStream {
 }
 
 interface FsFileHandle {
+  kind?: 'file' | 'directory';
   name: string;
   getFile: () => Promise<File>;
   createWritable: () => Promise<FsWritableStream>;
+  queryPermission?: (desc?: { mode?: 'read' | 'readwrite' }) => Promise<'granted' | 'denied' | 'prompt'>;
+  requestPermission?: (desc?: { mode?: 'read' | 'readwrite' }) => Promise<'granted' | 'denied' | 'prompt'>;
+}
+
+interface DataTransferItemWithHandle extends DataTransferItem {
+  getAsFileSystemHandle?: () => Promise<FsFileHandle | null>;
 }
 
 interface FsPickerWindow extends Window {
@@ -440,8 +447,42 @@ export default function CsvReaderTool({ initialFile, onConsumeInitialFile }: Too
     return { exportHeaders, exportRows };
   };
 
+  const buildPendingSaveState = () => {
+    let rowsToSave = editableRows;
+    if (editingCell) {
+      const { row, col } = editingCell;
+      const current = editableRows[row]?.[col] ?? '';
+      if (current !== editingDraft) {
+        rowsToSave = [...editableRows];
+        const rowCopy = [...(rowsToSave[row] ?? [])];
+        rowCopy[col] = editingDraft;
+        rowsToSave[row] = rowCopy;
+        setEditableRows(rowsToSave);
+      }
+      setEditingCell(null);
+    }
+    const activeDelimiter = delimiter === 'auto' ? parsed.detectedDelimiter : delimiter;
+    const fullCsv = serializeFullCsv(editableHeaders, rowsToSave, hasHeader, activeDelimiter);
+    return { fullCsv };
+  };
+
+  const markSavedState = (fullCsv: string, notice: string, handle?: FsFileHandle) => {
+    if (handle) {
+      setFileHandle(handle);
+      setFileName(handle.name);
+    }
+    if (fullCsv !== rawText) {
+      skipNextParseSyncRef.current = true;
+      setRawText(fullCsv);
+    }
+    setFileSize(new Blob([fullCsv]).size);
+    setIsEdited(false);
+    setSaveNotice(notice);
+    window.setTimeout(() => setSaveNotice(null), 2500);
+  };
+
   const handleSaveAsCsv = async () => {
-    const fullCsv = serializeFullCsv(editableHeaders, editableRows, hasHeader);
+    const { fullCsv } = buildPendingSaveState();
     const targetName = fileName || 'data.csv';
     const pickerWin = window as FsPickerWindow;
 
@@ -459,14 +500,7 @@ export default function CsvReaderTool({ initialFile, onConsumeInitialFile }: Too
         const writable = await handle.createWritable();
         await writable.write(fullCsv);
         await writable.close();
-        setFileHandle(handle);
-        setFileName(handle.name);
-        skipNextParseSyncRef.current = true;
-        setRawText(fullCsv);
-        setFileSize(new Blob([fullCsv]).size);
-        setIsEdited(false);
-        setSaveNotice(`Saved to ${handle.name}`);
-        window.setTimeout(() => setSaveNotice(null), 2500);
+        markSavedState(fullCsv, `Saved to ${handle.name}`, handle);
         return;
       } catch (err) {
         if (err instanceof DOMException && err.name === 'AbortError') {
@@ -476,29 +510,28 @@ export default function CsvReaderTool({ initialFile, onConsumeInitialFile }: Too
     }
 
     downloadTextFile(targetName, fullCsv, 'text/csv;charset=utf-8');
-    skipNextParseSyncRef.current = true;
-    setRawText(fullCsv);
-    setFileSize(new Blob([fullCsv]).size);
-    setIsEdited(false);
-    setSaveNotice(`Downloaded ${targetName}`);
-    window.setTimeout(() => setSaveNotice(null), 2500);
+    markSavedState(fullCsv, `Downloaded ${targetName}`);
   };
 
   const handleSaveCsv = async () => {
     if (editableHeaders.length === 0) return;
-    const fullCsv = serializeFullCsv(editableHeaders, editableRows, hasHeader);
+    const { fullCsv } = buildPendingSaveState();
 
     if (fileHandle) {
       try {
+        if (fileHandle.queryPermission && fileHandle.requestPermission) {
+          const perm = await fileHandle.queryPermission({ mode: 'readwrite' });
+          if (perm !== 'granted') {
+            const requested = await fileHandle.requestPermission({ mode: 'readwrite' });
+            if (requested !== 'granted') {
+              throw new Error('Write permission denied');
+            }
+          }
+        }
         const writable = await fileHandle.createWritable();
         await writable.write(fullCsv);
         await writable.close();
-        skipNextParseSyncRef.current = true;
-        setRawText(fullCsv);
-        setFileSize(new Blob([fullCsv]).size);
-        setIsEdited(false);
-        setSaveNotice(`Saved to ${fileHandle.name}`);
-        window.setTimeout(() => setSaveNotice(null), 2500);
+        markSavedState(fullCsv, `Saved to ${fileHandle.name}`);
         return;
       } catch {
         // Permission denied or handle invalidated; fall back to Save As
@@ -656,9 +689,23 @@ export default function CsvReaderTool({ initialFile, onConsumeInitialFile }: Too
                     setLocalDragActive(true);
                   }}
                   onDragLeave={() => setLocalDragActive(false)}
-                  onDrop={(e) => {
+                  onDrop={async (e) => {
                     e.preventDefault();
+                    e.stopPropagation();
                     setLocalDragActive(false);
+                    const item = e.dataTransfer.items?.[0] as DataTransferItemWithHandle | undefined;
+                    if (item?.getAsFileSystemHandle) {
+                      try {
+                        const handle = await item.getAsFileSystemHandle();
+                        if (handle && (!handle.kind || handle.kind === 'file')) {
+                          const file = await handle.getFile();
+                          loadFile(file, handle);
+                          return;
+                        }
+                      } catch {
+                        // Fall back to regular File object
+                      }
+                    }
                     const f = e.dataTransfer.files?.[0];
                     if (f) loadFile(f);
                   }}

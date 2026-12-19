@@ -295,15 +295,20 @@ export function serializeToCsv(headers: string[], rows: string[][]): string {
 export function serializeFullCsv(
   headers: string[],
   rows: string[][],
-  hasHeader: boolean
+  hasHeader: boolean,
+  delimiter = ','
 ): string {
+  const unparseConfig = { delimiter: delimiter || ',' };
   if (hasHeader) {
-    return Papa.unparse({
-      fields: headers,
-      data: rows,
-    });
+    return Papa.unparse(
+      {
+        fields: headers,
+        data: rows,
+      },
+      unparseConfig
+    );
   }
-  return Papa.unparse(rows);
+  return Papa.unparse(rows, unparseConfig);
 }
 
 export function serializeToJson(headers: string[], rows: string[][]): string {
