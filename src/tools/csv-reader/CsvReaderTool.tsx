@@ -21,6 +21,7 @@ import {
   Play,
   Plus,
   RotateCcw,
+  Save,
   Search,
   ShieldCheck,
   Trash2,
@@ -36,11 +37,62 @@ import {
   formatDelimiterLabel,
   parseCsvText,
   SAMPLE_CSV_DATASETS,
+  serializeFullCsv,
   serializeToCsv,
   serializeToJson,
   sortRowIndices,
   type DelimiterOption,
 } from './csvUtils';
+
+interface FsWritableStream {
+  write: (data: string) => Promise<void>;
+  close: () => Promise<void>;
+}
+
+interface FsFileHandle {
+  name: string;
+  getFile: () => Promise<File>;
+  createWritable: () => Promise<FsWritableStream>;
+}
+
+interface FsPickerWindow extends Window {
+  showOpenFilePicker?: (options?: {
+    multiple?: boolean;
+    types?: Array<{ description?: string; accept: Record<string, string[]> }>;
+  }) => Promise<FsFileHandle[]>;
+  showSaveFilePicker?: (options?: {
+    suggestedName?: string;
+    types?: Array<{ description?: string; accept: Record<string, string[]> }>;
+  }) => Promise<FsFileHandle>;
+}
+
+const CSV_DRAFT_STORAGE_KEY = 'btools-csv-draft-v1';
+
+interface StoredCsvDraft {
+  rawText: string;
+  fileName: string;
+  fileSize: number;
+  delimiter: DelimiterOption;
+  hasHeader: boolean;
+  editableHeaders: string[];
+  editableRows: string[][];
+  isEdited: boolean;
+}
+
+function loadStoredCsvDraft(): StoredCsvDraft | null {
+  if (typeof window === 'undefined') return null;
+  try {
+    const raw = window.localStorage.getItem(CSV_DRAFT_STORAGE_KEY);
+    if (!raw) return null;
+    const data = JSON.parse(raw) as StoredCsvDraft;
+    if (!data || !Array.isArray(data.editableHeaders) || !Array.isArray(data.editableRows)) {
+      return null;
+    }
+    return data;
+  } catch {
+    return null;
+  }
+}
 
 function HighlightedCell({ text, query }: { text: string; query: string }) {
   const trimmed = query.trim();
@@ -75,16 +127,29 @@ const PREVIEW_ROWS = [
 ];
 
 export default function CsvReaderTool({ initialFile, onConsumeInitialFile }: ToolProps) {
-  const [rawText, setRawText] = useState<string>('');
-  const [fileName, setFileName] = useState<string>('');
-  const [fileSize, setFileSize] = useState<number>(0);
+  const initialDraftRef = useRef<StoredCsvDraft | null | undefined>(undefined);
+  if (initialDraftRef.current === undefined) {
+    initialDraftRef.current = initialFile ? null : loadStoredCsvDraft();
+  }
+  const restored = initialDraftRef.current;
 
-  const [delimiter, setDelimiter] = useState<DelimiterOption>('auto');
-  const [hasHeader, setHasHeader] = useState<boolean>(true);
+  const [rawText, setRawText] = useState<string>(() => restored?.rawText ?? '');
+  const [fileName, setFileName] = useState<string>(() => restored?.fileName ?? '');
+  const [fileSize, setFileSize] = useState<number>(() => restored?.fileSize ?? 0);
+  const [fileHandle, setFileHandle] = useState<FsFileHandle | null>(null);
+  const [saveNotice, setSaveNotice] = useState<string | null>(null);
 
-  const [editableHeaders, setEditableHeaders] = useState<string[]>([]);
-  const [editableRows, setEditableRows] = useState<string[][]>([]);
-  const [isEdited, setIsEdited] = useState<boolean>(false);
+  const [delimiter, setDelimiter] = useState<DelimiterOption>(() => restored?.delimiter ?? 'auto');
+  const [hasHeader, setHasHeader] = useState<boolean>(() => restored?.hasHeader ?? true);
+
+  const [editableHeaders, setEditableHeaders] = useState<string[]>(
+    () => restored?.editableHeaders ?? []
+  );
+  const [editableRows, setEditableRows] = useState<string[][]>(
+    () => restored?.editableRows ?? []
+  );
+  const [isEdited, setIsEdited] = useState<boolean>(() => restored?.isEdited ?? false);
+  const skipNextParseSyncRef = useRef<boolean>(Boolean(restored));
   const [editingCell, setEditingCell] = useState<{ row: number; col: number } | null>(null);
   const [editingDraft, setEditingDraft] = useState<string>('');
 
@@ -115,10 +180,13 @@ export default function CsvReaderTool({ initialFile, onConsumeInitialFile }: Too
 
   const fileInputRef = useRef<HTMLInputElement>(null);
 
-  const loadFile = (file: File) => {
+  const loadFile = (file: File, handle: FsFileHandle | null = null) => {
     const reader = new FileReader();
     reader.onload = () => {
       const text = typeof reader.result === 'string' ? reader.result : '';
+      skipNextParseSyncRef.current = false;
+      setFileHandle(handle);
+      setSaveNotice(null);
       setRawText(text);
       setFileName(file.name);
       setFileSize(file.size);
@@ -136,9 +204,38 @@ export default function CsvReaderTool({ initialFile, onConsumeInitialFile }: Too
     reader.readAsText(file);
   };
 
+  const handleOpenPicker = async () => {
+    const pickerWin = window as FsPickerWindow;
+    if (pickerWin.showOpenFilePicker) {
+      try {
+        const [handle] = await pickerWin.showOpenFilePicker({
+          multiple: false,
+          types: [
+            {
+              description: 'CSV / TSV Files',
+              accept: {
+                'text/csv': ['.csv', '.tsv', '.txt'],
+              },
+            },
+          ],
+        });
+        if (handle) {
+          const file = await handle.getFile();
+          loadFile(file, handle);
+          return;
+        }
+      } catch (err) {
+        if (err instanceof DOMException && err.name === 'AbortError') {
+          return;
+        }
+      }
+    }
+    fileInputRef.current?.click();
+  };
+
   useEffect(() => {
     if (initialFile) {
-      loadFile(initialFile);
+      loadFile(initialFile, null);
       onConsumeInitialFile?.();
     }
   }, [initialFile, onConsumeInitialFile]);
@@ -149,6 +246,10 @@ export default function CsvReaderTool({ initialFile, onConsumeInitialFile }: Too
   );
 
   useEffect(() => {
+    if (skipNextParseSyncRef.current) {
+      skipNextParseSyncRef.current = false;
+      return;
+    }
     setEditableHeaders(parsed.headers);
     setEditableRows(parsed.rows.map((r) => [...r]));
     setIsEdited(false);
@@ -156,6 +257,32 @@ export default function CsvReaderTool({ initialFile, onConsumeInitialFile }: Too
     setFocusedRowCol(null);
     setSelectedRowIndex(null);
   }, [parsed]);
+
+  useEffect(() => {
+    if (typeof window === 'undefined') return;
+    if (editableHeaders.length === 0) {
+      window.localStorage.removeItem(CSV_DRAFT_STORAGE_KEY);
+      return;
+    }
+    try {
+      const payload: StoredCsvDraft = {
+        rawText,
+        fileName,
+        fileSize,
+        delimiter,
+        hasHeader,
+        editableHeaders,
+        editableRows,
+        isEdited,
+      };
+      const serialized = JSON.stringify(payload);
+      if (serialized.length <= 2_000_000) {
+        window.localStorage.setItem(CSV_DRAFT_STORAGE_KEY, serialized);
+      }
+    } catch {
+      // Ignore storage quota errors for large CSVs
+    }
+  }, [rawText, fileName, fileSize, delimiter, hasHeader, editableHeaders, editableRows, isEdited]);
 
   const stats = useMemo(
     () => computeColumnStats(editableHeaders, editableRows),
@@ -313,6 +440,104 @@ export default function CsvReaderTool({ initialFile, onConsumeInitialFile }: Too
     return { exportHeaders, exportRows };
   };
 
+  const handleSaveAsCsv = async () => {
+    const fullCsv = serializeFullCsv(editableHeaders, editableRows, hasHeader);
+    const targetName = fileName || 'data.csv';
+    const pickerWin = window as FsPickerWindow;
+
+    if (pickerWin.showSaveFilePicker) {
+      try {
+        const handle = await pickerWin.showSaveFilePicker({
+          suggestedName: targetName,
+          types: [
+            {
+              description: 'CSV File',
+              accept: { 'text/csv': ['.csv', '.tsv', '.txt'] },
+            },
+          ],
+        });
+        const writable = await handle.createWritable();
+        await writable.write(fullCsv);
+        await writable.close();
+        setFileHandle(handle);
+        setFileName(handle.name);
+        skipNextParseSyncRef.current = true;
+        setRawText(fullCsv);
+        setFileSize(new Blob([fullCsv]).size);
+        setIsEdited(false);
+        setSaveNotice(`Saved to ${handle.name}`);
+        window.setTimeout(() => setSaveNotice(null), 2500);
+        return;
+      } catch (err) {
+        if (err instanceof DOMException && err.name === 'AbortError') {
+          return;
+        }
+      }
+    }
+
+    downloadTextFile(targetName, fullCsv, 'text/csv;charset=utf-8');
+    skipNextParseSyncRef.current = true;
+    setRawText(fullCsv);
+    setFileSize(new Blob([fullCsv]).size);
+    setIsEdited(false);
+    setSaveNotice(`Downloaded ${targetName}`);
+    window.setTimeout(() => setSaveNotice(null), 2500);
+  };
+
+  const handleSaveCsv = async () => {
+    if (editableHeaders.length === 0) return;
+    const fullCsv = serializeFullCsv(editableHeaders, editableRows, hasHeader);
+
+    if (fileHandle) {
+      try {
+        const writable = await fileHandle.createWritable();
+        await writable.write(fullCsv);
+        await writable.close();
+        skipNextParseSyncRef.current = true;
+        setRawText(fullCsv);
+        setFileSize(new Blob([fullCsv]).size);
+        setIsEdited(false);
+        setSaveNotice(`Saved to ${fileHandle.name}`);
+        window.setTimeout(() => setSaveNotice(null), 2500);
+        return;
+      } catch {
+        // Permission denied or handle invalidated; fall back to Save As
+      }
+    }
+
+    await handleSaveAsCsv();
+  };
+
+  const handleCloseFile = () => {
+    setFileHandle(null);
+    setSaveNotice(null);
+    setRawText('');
+    setFileName('');
+    setFileSize(0);
+    setEditableHeaders([]);
+    setEditableRows([]);
+    setIsEdited(false);
+    setEditingCell(null);
+    setSelectedRowIndex(null);
+    setFocusedRowCol(null);
+    if (typeof window !== 'undefined') {
+      window.localStorage.removeItem(CSV_DRAFT_STORAGE_KEY);
+    }
+  };
+
+  useEffect(() => {
+    const onKeyDown = (e: KeyboardEvent) => {
+      if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 's') {
+        if (editableHeaders.length > 0) {
+          e.preventDefault();
+          void handleSaveCsv();
+        }
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  });
+
   const handleDownloadCsv = () => {
     const { exportHeaders, exportRows } = getExportData();
     const baseName = fileName ? fileName.replace(/\.[^.]+$/, '') : 'export';
@@ -345,6 +570,9 @@ export default function CsvReaderTool({ initialFile, onConsumeInitialFile }: Too
   };
 
   const handleLoadSample = (sample: (typeof SAMPLE_CSV_DATASETS)[number]) => {
+    skipNextParseSyncRef.current = false;
+    setFileHandle(null);
+    setSaveNotice(null);
     setRawText(sample.content);
     setFileName(sample.filename);
     setFileSize(new Blob([sample.content]).size);
@@ -362,6 +590,9 @@ export default function CsvReaderTool({ initialFile, onConsumeInitialFile }: Too
 
   const handleApplyPaste = () => {
     if (!pasteDraft.trim()) return;
+    skipNextParseSyncRef.current = false;
+    setFileHandle(null);
+    setSaveNotice(null);
     setRawText(pasteDraft);
     setFileName('pasted-data.csv');
     setFileSize(new Blob([pasteDraft]).size);
@@ -462,7 +693,7 @@ export default function CsvReaderTool({ initialFile, onConsumeInitialFile }: Too
                   <div className="mt-5 flex flex-wrap items-center justify-center gap-2.5">
                     <button
                       type="button"
-                      onClick={() => fileInputRef.current?.click()}
+                      onClick={() => void handleOpenPicker()}
                       className="inline-flex items-center gap-2 rounded-xl bg-blue-600 px-4 py-2.5 text-xs font-semibold text-white shadow-xs transition-colors hover:bg-blue-700"
                     >
                       <Upload className="h-3.5 w-3.5" />
@@ -622,6 +853,15 @@ export default function CsvReaderTool({ initialFile, onConsumeInitialFile }: Too
                 <span className="hidden text-slate-500 sm:inline dark:text-slate-400">
                   {formatBytes(fileSize)}
                 </span>
+                <button
+                  type="button"
+                  onClick={handleCloseFile}
+                  title="Close file"
+                  aria-label="Close file"
+                  className="ml-0.5 rounded p-0.5 text-slate-400 hover:bg-slate-200 hover:text-slate-700 dark:hover:bg-slate-700 dark:hover:text-slate-200"
+                >
+                  <X className="h-3 w-3" />
+                </button>
               </div>
 
               <select
@@ -778,6 +1018,31 @@ export default function CsvReaderTool({ initialFile, onConsumeInitialFile }: Too
                 {copiedKey === 'csv' ? 'Copied CSV' : 'Copy CSV'}
               </button>
 
+              {saveNotice && (
+                <span className="inline-flex items-center gap-1 rounded-xl bg-emerald-50 px-2.5 py-1.5 text-xs font-medium text-emerald-700 dark:bg-emerald-950/60 dark:text-emerald-300">
+                  <Check className="h-3.5 w-3.5" />
+                  {saveNotice}
+                </span>
+              )}
+
+              <button
+                type="button"
+                onClick={() => void handleSaveCsv()}
+                title={
+                  fileHandle
+                    ? `Save changes back to ${fileHandle.name} (⌘S)`
+                    : 'Save edited CSV (⌘S)'
+                }
+                className={`inline-flex items-center gap-1 rounded-xl border px-2.5 py-1.5 text-xs font-semibold transition-colors ${
+                  isEdited
+                    ? 'border-emerald-600 bg-emerald-600 text-white shadow-xs hover:bg-emerald-700'
+                    : 'border-slate-200 bg-white text-slate-700 hover:bg-slate-50 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200 dark:hover:bg-slate-700'
+                }`}
+              >
+                <Save className="h-3.5 w-3.5" />
+                Save
+              </button>
+
               <div className="relative">
                 <button
                   type="button"
@@ -792,7 +1057,18 @@ export default function CsvReaderTool({ initialFile, onConsumeInitialFile }: Too
                   Export
                 </button>
                 {showExportMenu && (
-                  <div className="absolute right-0 z-30 mt-1.5 w-44 rounded-xl border border-slate-200 bg-white p-1.5 shadow-xl dark:border-slate-700 dark:bg-slate-900">
+                  <div className="absolute right-0 z-30 mt-1.5 w-48 rounded-xl border border-slate-200 bg-white p-1.5 shadow-xl dark:border-slate-700 dark:bg-slate-900">
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setShowExportMenu(false);
+                        void handleSaveAsCsv();
+                      }}
+                      className="flex w-full items-center gap-2 rounded-lg px-2.5 py-1.5 text-left text-xs text-slate-700 hover:bg-slate-100 dark:text-slate-200 dark:hover:bg-slate-800"
+                    >
+                      <Save className="h-3.5 w-3.5" />
+                      Save CSV as...
+                    </button>
                     <button
                       type="button"
                       onClick={() => {
@@ -802,7 +1078,7 @@ export default function CsvReaderTool({ initialFile, onConsumeInitialFile }: Too
                       className="flex w-full items-center gap-2 rounded-lg px-2.5 py-1.5 text-left text-xs text-slate-700 hover:bg-slate-100 dark:text-slate-200 dark:hover:bg-slate-800"
                     >
                       <Download className="h-3.5 w-3.5" />
-                      Download .csv
+                      Download filtered .csv
                     </button>
                     <button
                       type="button"
@@ -821,7 +1097,7 @@ export default function CsvReaderTool({ initialFile, onConsumeInitialFile }: Too
 
               <button
                 type="button"
-                onClick={() => fileInputRef.current?.click()}
+                onClick={() => void handleOpenPicker()}
                 className="inline-flex items-center gap-1 rounded-xl border border-blue-600 bg-blue-600 px-2.5 py-1.5 text-xs font-semibold text-white hover:bg-blue-700"
               >
                 <Upload className="h-3.5 w-3.5" />

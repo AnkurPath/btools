@@ -292,6 +292,20 @@ export function serializeToCsv(headers: string[], rows: string[][]): string {
   });
 }
 
+export function serializeFullCsv(
+  headers: string[],
+  rows: string[][],
+  hasHeader: boolean
+): string {
+  if (hasHeader) {
+    return Papa.unparse({
+      fields: headers,
+      data: rows,
+    });
+  }
+  return Papa.unparse(rows);
+}
+
 export function serializeToJson(headers: string[], rows: string[][]): string {
   const objects = rows.map((row) => {
     const obj: Record<string, string> = {};

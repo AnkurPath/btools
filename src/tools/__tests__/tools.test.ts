@@ -3,6 +3,7 @@ import {
   computeColumnStats,
   filterRowIndices,
   parseCsvText,
+  serializeFullCsv,
   serializeToJson,
   sortRowIndices,
 } from '../csv-reader/csvUtils';
@@ -69,9 +70,12 @@ describe('csvUtils', () => {
     expect(asc).toEqual([3, 1, 0, 2]);
   });
 
-  it('serializes rows to JSON objects', () => {
+  it('serializes rows to JSON objects and full CSV with/without headers', () => {
     const json = serializeToJson(['id', 'ok'], [['1', 'yes']]);
     expect(JSON.parse(json)).toEqual([{ id: '1', ok: 'yes' }]);
+
+    expect(serializeFullCsv(['id', 'ok'], [['1', 'yes']], true)).toBe('id,ok\r\n1,yes');
+    expect(serializeFullCsv(['Column 1', 'Column 2'], [['1', 'yes']], false)).toBe('1,yes');
   });
 
   it('filters rows by a specific column and per-column filters', () => {
