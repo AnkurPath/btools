@@ -84,6 +84,7 @@ interface StoredCsvDraft {
   editableHeaders: string[];
   editableRows: string[][];
   isEdited: boolean;
+  isSampleData?: boolean;
 }
 
 function loadStoredCsvDraft(): StoredCsvDraft | null {
@@ -155,8 +156,17 @@ export default function CsvReaderTool({ initialFile, onConsumeInitialFile }: Too
   const [editableRows, setEditableRows] = useState<string[][]>(
     () => restored?.editableRows ?? []
   );
-  const [isEdited, setIsEdited] = useState<boolean>(() => restored?.isEdited ?? false);
-  const skipNextParseSyncRef = useRef<boolean>(Boolean(restored));
+  const [isEdited, setIsEdited] = useState<boolean>(() =>
+    restored?.isSampleData ? false : (restored?.isEdited ?? false)
+  );
+  const [isSampleData, setIsSampleData] = useState<boolean>(
+    () =>
+      restored?.isSampleData ??
+      Boolean(
+        restored?.fileName && SAMPLE_CSV_DATASETS.some((s) => s.filename === restored.fileName)
+      )
+  );
+  const skipNextParseSyncRef = useRef<boolean>(Boolean(restored) && !restored?.isSampleData);
   const [editingCell, setEditingCell] = useState<{ row: number; col: number } | null>(null);
   const [editingDraft, setEditingDraft] = useState<string>('');
 
@@ -192,6 +202,7 @@ export default function CsvReaderTool({ initialFile, onConsumeInitialFile }: Too
     reader.onload = () => {
       const text = typeof reader.result === 'string' ? reader.result : '';
       skipNextParseSyncRef.current = false;
+      setIsSampleData(false);
       setFileHandle(handle);
       setSaveNotice(null);
       setRawText(text);
@@ -281,6 +292,7 @@ export default function CsvReaderTool({ initialFile, onConsumeInitialFile }: Too
         editableHeaders,
         editableRows,
         isEdited,
+        isSampleData,
       };
       const serialized = JSON.stringify(payload);
       if (serialized.length <= 2_000_000) {
@@ -289,7 +301,7 @@ export default function CsvReaderTool({ initialFile, onConsumeInitialFile }: Too
     } catch {
       // Ignore storage quota errors for large CSVs
     }
-  }, [rawText, fileName, fileSize, delimiter, hasHeader, editableHeaders, editableRows, isEdited]);
+  }, [rawText, fileName, fileSize, delimiter, hasHeader, editableHeaders, editableRows, isEdited, isSampleData]);
 
   const stats = useMemo(
     () => computeColumnStats(editableHeaders, editableRows),
@@ -371,9 +383,10 @@ export default function CsvReaderTool({ initialFile, onConsumeInitialFile }: Too
   };
 
   const updateCellValue = (rowIdx: number, colIdx: number, nextValue: string) => {
+    if (isSampleData) return;
+    const current = editableRows[rowIdx]?.[colIdx] ?? '';
+    if (current === nextValue) return;
     setEditableRows((prev) => {
-      const current = prev[rowIdx]?.[colIdx] ?? '';
-      if (current === nextValue) return prev;
       const copy = [...prev];
       const rowCopy = [...(copy[rowIdx] ?? [])];
       rowCopy[colIdx] = nextValue;
@@ -384,6 +397,7 @@ export default function CsvReaderTool({ initialFile, onConsumeInitialFile }: Too
   };
 
   const startCellEdit = (rowIdx: number, colIdx: number) => {
+    if (isSampleData) return;
     setEditingCell({ row: rowIdx, col: colIdx });
     setEditingDraft(editableRows[rowIdx]?.[colIdx] ?? '');
   };
@@ -406,6 +420,7 @@ export default function CsvReaderTool({ initialFile, onConsumeInitialFile }: Too
   };
 
   const handleAddRow = () => {
+    if (isSampleData) return;
     const newRow = new Array<string>(editableHeaders.length).fill('');
     const newIdx = editableRows.length;
     setEditableRows((prev) => [...prev, newRow]);
@@ -414,6 +429,7 @@ export default function CsvReaderTool({ initialFile, onConsumeInitialFile }: Too
   };
 
   const handleDeleteRow = (rowIdx: number) => {
+    if (isSampleData) return;
     setEditableRows((prev) => prev.filter((_, i) => i !== rowIdx));
     setIsEdited(true);
     setSelectedRowIndex(null);
@@ -514,7 +530,7 @@ export default function CsvReaderTool({ initialFile, onConsumeInitialFile }: Too
   };
 
   const handleSaveCsv = async () => {
-    if (editableHeaders.length === 0) return;
+    if (editableHeaders.length === 0 || isSampleData) return;
     const { fullCsv } = buildPendingSaveState();
 
     if (fileHandle) {
@@ -543,6 +559,7 @@ export default function CsvReaderTool({ initialFile, onConsumeInitialFile }: Too
 
   const handleCloseFile = () => {
     setFileHandle(null);
+    setIsSampleData(false);
     setSaveNotice(null);
     setRawText('');
     setFileName('');
@@ -604,6 +621,7 @@ export default function CsvReaderTool({ initialFile, onConsumeInitialFile }: Too
 
   const handleLoadSample = (sample: (typeof SAMPLE_CSV_DATASETS)[number]) => {
     skipNextParseSyncRef.current = false;
+    setIsSampleData(true);
     setFileHandle(null);
     setSaveNotice(null);
     setRawText(sample.content);
@@ -624,6 +642,7 @@ export default function CsvReaderTool({ initialFile, onConsumeInitialFile }: Too
   const handleApplyPaste = () => {
     if (!pasteDraft.trim()) return;
     skipNextParseSyncRef.current = false;
+    setIsSampleData(false);
     setFileHandle(null);
     setSaveNotice(null);
     setRawText(pasteDraft);
@@ -887,10 +906,16 @@ export default function CsvReaderTool({ initialFile, onConsumeInitialFile }: Too
                 <span className="max-w-[150px] truncate font-semibold text-slate-900 dark:text-white">
                   {fileName || 'Untitled'}
                 </span>
-                {isEdited && (
-                  <span className="rounded bg-amber-100 px-1.5 py-0.5 text-[10px] font-semibold text-amber-800 dark:bg-amber-950/70 dark:text-amber-300">
-                    Edited
+                {isSampleData ? (
+                  <span className="rounded bg-blue-100 px-1.5 py-0.5 text-[10px] font-semibold text-blue-800 dark:bg-blue-950/70 dark:text-blue-300">
+                    Sample (Read-only)
                   </span>
+                ) : (
+                  isEdited && (
+                    <span className="rounded bg-amber-100 px-1.5 py-0.5 text-[10px] font-semibold text-amber-800 dark:bg-amber-950/70 dark:text-amber-300">
+                      Edited
+                    </span>
+                  )
                 )}
                 <span className="text-slate-400">•</span>
                 <span className="tabular-nums text-slate-600 dark:text-slate-300">
@@ -938,17 +963,19 @@ export default function CsvReaderTool({ initialFile, onConsumeInitialFile }: Too
             </div>
 
             <div className="flex flex-wrap items-center gap-1.5">
-              <button
-                type="button"
-                onClick={handleAddRow}
-                className="inline-flex items-center gap-1 rounded-xl border border-slate-200 bg-white px-2.5 py-1.5 text-xs font-medium text-slate-700 hover:bg-slate-50 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200 dark:hover:bg-slate-700"
-                title="Add a new row"
-              >
-                <Plus className="h-3.5 w-3.5" />
-                Row
-              </button>
+              {!isSampleData && (
+                <button
+                  type="button"
+                  onClick={handleAddRow}
+                  className="inline-flex items-center gap-1 rounded-xl border border-slate-200 bg-white px-2.5 py-1.5 text-xs font-medium text-slate-700 hover:bg-slate-50 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200 dark:hover:bg-slate-700"
+                  title="Add a new row"
+                >
+                  <Plus className="h-3.5 w-3.5" />
+                  Row
+                </button>
+              )}
 
-              {isEdited && (
+              {!isSampleData && isEdited && (
                 <button
                   type="button"
                   onClick={handleResetEdits}
@@ -1072,23 +1099,25 @@ export default function CsvReaderTool({ initialFile, onConsumeInitialFile }: Too
                 </span>
               )}
 
-              <button
-                type="button"
-                onClick={() => void handleSaveCsv()}
-                title={
-                  fileHandle
-                    ? `Save changes back to ${fileHandle.name} (⌘S)`
-                    : 'Save edited CSV (⌘S)'
-                }
-                className={`inline-flex items-center gap-1 rounded-xl border px-2.5 py-1.5 text-xs font-semibold transition-colors ${
-                  isEdited
-                    ? 'border-emerald-600 bg-emerald-600 text-white shadow-xs hover:bg-emerald-700'
-                    : 'border-slate-200 bg-white text-slate-700 hover:bg-slate-50 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200 dark:hover:bg-slate-700'
-                }`}
-              >
-                <Save className="h-3.5 w-3.5" />
-                Save
-              </button>
+              {!isSampleData && (
+                <button
+                  type="button"
+                  onClick={() => void handleSaveCsv()}
+                  title={
+                    fileHandle
+                      ? `Save changes back to ${fileHandle.name} (⌘S)`
+                      : 'Save edited CSV (⌘S)'
+                  }
+                  className={`inline-flex items-center gap-1 rounded-xl border px-2.5 py-1.5 text-xs font-semibold transition-colors ${
+                    isEdited
+                      ? 'border-emerald-600 bg-emerald-600 text-white shadow-xs hover:bg-emerald-700'
+                      : 'border-slate-200 bg-white text-slate-700 hover:bg-slate-50 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200 dark:hover:bg-slate-700'
+                  }`}
+                >
+                  <Save className="h-3.5 w-3.5" />
+                  Save CSV
+                </button>
+              )}
 
               <div className="relative">
                 <button
@@ -1513,7 +1542,13 @@ export default function CsvReaderTool({ initialFile, onConsumeInitialFile }: Too
                                   ? 'text-slate-300 dark:text-slate-700'
                                   : 'text-slate-800 dark:text-slate-200'
                             }`}
-                            title={isEditing ? undefined : `${value} (double-click to edit)`}
+                            title={
+                              isEditing
+                                ? undefined
+                                : isSampleData
+                                  ? value
+                                  : `${value} (double-click to edit)`
+                            }
                           >
                             {isEditing ? (
                               <input
@@ -1578,15 +1613,17 @@ export default function CsvReaderTool({ initialFile, onConsumeInitialFile }: Too
                                       <Copy className="h-3 w-3" />
                                     )}
                                   </button>
-                                  <button
-                                    type="button"
-                                    onClick={() => startCellEdit(rowIdx, colIdx)}
-                                    title="Edit cell"
-                                    aria-label={`Edit ${editableHeaders[colIdx]} row ${rowIdx + 1}`}
-                                    className="rounded p-0.5 text-slate-400 hover:bg-slate-200 hover:text-slate-700 dark:hover:bg-slate-800 dark:hover:text-slate-200"
-                                  >
-                                    <Pencil className="h-3 w-3" />
-                                  </button>
+                                  {!isSampleData && (
+                                    <button
+                                      type="button"
+                                      onClick={() => startCellEdit(rowIdx, colIdx)}
+                                      title="Edit cell"
+                                      aria-label={`Edit ${editableHeaders[colIdx]} row ${rowIdx + 1}`}
+                                      className="rounded p-0.5 text-slate-400 hover:bg-slate-200 hover:text-slate-700 dark:hover:bg-slate-800 dark:hover:text-slate-200"
+                                    >
+                                      <Pencil className="h-3 w-3" />
+                                    </button>
+                                  )}
                                 </span>
                               </div>
                             )}
@@ -1629,7 +1666,9 @@ export default function CsvReaderTool({ initialFile, onConsumeInitialFile }: Too
                 ))}
               </select>
               <span className="hidden text-slate-400 sm:inline">
-                • Double-click cell to edit • Click row # to inspect/edit row
+                {isSampleData
+                  ? '• Sample data (read-only) • Click row # to inspect'
+                  : '• Double-click cell to edit • Click row # to inspect/edit row'}
               </span>
             </div>
 
@@ -1679,21 +1718,40 @@ export default function CsvReaderTool({ initialFile, onConsumeInitialFile }: Too
             <div className="flex items-center justify-between border-b border-slate-200 px-5 py-3.5 dark:border-slate-800">
               <div>
                 <h2 className="text-sm font-semibold text-slate-900 dark:text-white">
-                  Row #{selectedRowIndex + 1} Editor
+                  Row #{selectedRowIndex + 1} {isSampleData ? 'Inspector' : 'Editor'}
                 </h2>
                 <p className="text-xs text-slate-500 dark:text-slate-400">
-                  {editableHeaders.length} fields — edits apply immediately
+                  {editableHeaders.length} fields —{' '}
+                  {isSampleData
+                    ? 'sample data is read-only'
+                    : 'click Save CSV to write changes'}
                 </p>
               </div>
               <div className="flex items-center gap-2">
-                <button
-                  type="button"
-                  onClick={() => handleDeleteRow(selectedRowIndex)}
-                  className="inline-flex items-center gap-1 rounded-lg border border-rose-200 px-2.5 py-1 text-xs font-medium text-rose-600 hover:bg-rose-50 dark:border-rose-900/60 dark:text-rose-400 dark:hover:bg-rose-950/50"
-                >
-                  <Trash2 className="h-3.5 w-3.5" />
-                  Delete
-                </button>
+                {!isSampleData && (
+                  <button
+                    type="button"
+                    onClick={() => void handleSaveCsv()}
+                    className={`inline-flex items-center gap-1 rounded-lg border px-2.5 py-1 text-xs font-semibold transition-colors ${
+                      isEdited
+                        ? 'border-emerald-600 bg-emerald-600 text-white hover:bg-emerald-700'
+                        : 'border-slate-200 bg-white text-slate-700 hover:bg-slate-100 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200 dark:hover:bg-slate-700'
+                    }`}
+                  >
+                    <Save className="h-3.5 w-3.5" />
+                    Save CSV
+                  </button>
+                )}
+                {!isSampleData && (
+                  <button
+                    type="button"
+                    onClick={() => handleDeleteRow(selectedRowIndex)}
+                    className="inline-flex items-center gap-1 rounded-lg border border-rose-200 px-2.5 py-1 text-xs font-medium text-rose-600 hover:bg-rose-50 dark:border-rose-900/60 dark:text-rose-400 dark:hover:bg-rose-950/50"
+                  >
+                    <Trash2 className="h-3.5 w-3.5" />
+                    Delete
+                  </button>
+                )}
                 <button
                   type="button"
                   onClick={() => {
@@ -1740,14 +1798,21 @@ export default function CsvReaderTool({ initialFile, onConsumeInitialFile }: Too
                     </label>
                     <input
                       type="text"
-                      autoFocus={isFocusedCol}
+                      readOnly={isSampleData}
+                      autoFocus={!isSampleData && isFocusedCol}
                       value={value}
-                      onChange={(e) => updateCellValue(selectedRowIndex, idx, e.target.value)}
+                      onChange={(e) => {
+                        if (!isSampleData) {
+                          updateCellValue(selectedRowIndex, idx, e.target.value);
+                        }
+                      }}
                       placeholder="(empty)"
-                      className={`mt-1 w-full rounded-xl border px-3 py-1.5 text-sm text-slate-900 focus:border-blue-500 focus:bg-white focus:outline-none dark:text-slate-100 dark:focus:bg-slate-900 ${
-                        isFocusedCol
-                          ? 'border-blue-400 bg-blue-50/40 ring-2 ring-blue-500/15 dark:border-blue-500 dark:bg-blue-950/30'
-                          : 'border-slate-200 bg-slate-50/70 dark:border-slate-700 dark:bg-slate-950'
+                      className={`mt-1 w-full rounded-xl border px-3 py-1.5 text-sm text-slate-900 focus:outline-none dark:text-slate-100 ${
+                        isSampleData
+                          ? 'cursor-default border-slate-200 bg-slate-100/70 dark:border-slate-800 dark:bg-slate-950/70'
+                          : isFocusedCol
+                            ? 'border-blue-400 bg-blue-50/40 ring-2 ring-blue-500/15 focus:border-blue-500 focus:bg-white dark:border-blue-500 dark:bg-blue-950/30 dark:focus:bg-slate-900'
+                            : 'border-slate-200 bg-slate-50/70 focus:border-blue-500 focus:bg-white dark:border-slate-700 dark:bg-slate-950 dark:focus:bg-slate-900'
                       }`}
                     />
                   </div>
